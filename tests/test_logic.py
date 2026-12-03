@@ -208,7 +208,7 @@ def test_zone_start_and_zone_blocks():
 # ------------------------------------------------------------ optymalizator
 from custom_components.enea_g13active.optimizer import Step, optimize  # noqa: E402
 
-PRICES = {Zone.POBOR: 0.69, Zone.POZOSTALE: 0.90, Zone.OGRANICZANIE: 0.97}
+PRICES = {Zone.POBOR: 0.69, Zone.POZOSTALE: 0.90, Zone.OGRANICZANIE: 0.97}  # ceny przykładowe do testów
 
 
 def test_optimizer_simple_arbitrage_by_hand():
@@ -397,3 +397,80 @@ def test_schedule_and_money_fields():
     }
     assert row["strefa"] == "pozostale" and row["cena_zakupu"] == 0.9
     assert result.savings >= 0
+
+
+# ------------------------------------------------------ taryfa i rozliczenia
+from custom_components.enea_g13active import tariff  # noqa: E402
+
+
+def test_tariff_prices_match_enea_2026():
+    # dystrybucja zmienna netto: stawka sieciowa + jakościowa + OZE + kogeneracyjna
+    assert tariff.distribution_gross(Zone.POBOR) == pytest.approx((0.0730 + 0.0435) * 1.23)
+    assert tariff.distribution_gross(Zone.POZOSTALE) == pytest.approx((0.2456 + 0.0435) * 1.23)
+    assert tariff.distribution_gross(Zone.OGRANICZANIE) == pytest.approx((0.3032 + 0.0435) * 1.23)
+    assert tariff.default_buy_prices() == {
+        Zone.POBOR: 0.762,
+        Zone.POZOSTALE: 0.974,
+        Zone.OGRANICZANIE: 1.045,
+    }
+    assert tariff.ENERGY_GROSS == pytest.approx(tariff.ENERGY_NET * 1.23, abs=0.0001)
+    # planer bez podanych cen używa taryfy, a sprzedaż wycenia jak depozyt (× 1,23)
+    result = plan(at(12, 3, 14), soc=60, forecast_kwh=0.0)
+    assert result.schedule[0]["cena_zakupu"] == 1.045
+    slots = _slots(at(12, 3, 0), {17: 1.0})
+    priced = plan(at(12, 3, 17, 5), soc=60, forecast_kwh=0.0, price_slots=slots)
+    assert priced.schedule[0]["cena_sprzedazy"] == pytest.approx(1.23)
+
+
+def test_default_tariff_spread_justifies_night_charging():
+    # 0,762 zł / 0,9 sprawności = 0,85 zł < 0,974 i 1,045 zł -> opłaca się ładować nocą
+    result = plan(at(12, 3, 23, 30), soc=20, forecast_kwh=0.0)
+    assert result.mode == Mode.GRID_CHARGE
+    assert result.floor_soc >= 70
+
+
+def test_zones_change_with_the_month_inside_one_plan():
+    # 28 lutego 23:30: tania strefa (luty 23–6) kończy się o północy,
+    # bo od 1 marca noc to „pozostałe godziny", a tania strefa wypada 10–16
+    feb = plan(at(2, 28, 23, 30), soc=20, forecast_kwh=0.0)
+    assert feb.zone == Zone.POBOR
+    assert feb.next_change == at(3, 1, 0)
+    assert feb.next_zone == Zone.POZOSTALE
+    assert feb.next_zone_end == at(3, 1, 6)
+    assert feb.next_cheap_start == at(3, 1, 10)
+    assert feb.mode == Mode.GRID_CHARGE  # ostatnie pół godziny taniego prądu
+    by_hour = {row["godzina"]: row for row in feb.schedule}
+    assert by_hour["01.03 00:00"]["strefa"] == "pozostale"
+    assert by_hour["01.03 00:00"]["cena_zakupu"] == 0.974
+    assert by_hour["01.03 06:00"]["strefa"] == "zalecane_ograniczanie"
+    assert by_hour["01.03 10:00"]["strefa"] == "zalecany_pobor"
+    assert by_hour["01.03 10:00"]["cena_zakupu"] == 0.762
+
+    # 31 października 23:30: w październiku noc jest „pozostała", od 1 listopada tania
+    oct_ = plan(at(10, 31, 23, 30), soc=20, forecast_kwh=0.0)
+    assert oct_.zone == Zone.POZOSTALE
+    assert oct_.next_change == at(11, 1, 0)
+    assert oct_.next_zone == Zone.POBOR
+    assert oct_.next_zone_end == at(11, 1, 6)
+    assert oct_.mode != Mode.GRID_CHARGE  # czeka pół godziny na tanią strefę
+    rows = {row["godzina"]: row["decyzja"] for row in oct_.schedule}
+    assert rows["01.11 00:00"] == "ladowanie_z_sieci"
+
+    # każdy miesiąc: plan dnia zgadza się z tabelą taryfy
+    for month in range(1, 13):
+        day = plan(at(month, 15, 0, 5), soc=50, forecast_kwh=5.0)
+        limit, cheap = EXPECTED_HOURS[month]
+        zones = [row["strefa"] for row in day.schedule]
+        assert zones.count("zalecane_ograniczanie") == limit, month
+        assert zones.count("zalecany_pobor") == cheap, month
+
+
+def test_monthly_rcem_settlement_makes_timing_irrelevant():
+    spike = _slots(at(12, 3, 0), {17: 3.5})
+    common = dict(forecast_kwh=0.0, price_slots=spike, sell_enabled=True)
+    hourly = plan(at(12, 3, 17, 5), soc=60, **common)
+    assert hourly.selling  # przy godzinowej RCE szczyt cen się liczy
+    monthly = plan(at(12, 3, 17, 5), soc=60, rcem_price=0.45, **common)
+    assert not monthly.selling  # 0,45 × 1,23 = 0,55 zł < koszt odkupienia
+    assert monthly.rce_price == pytest.approx(0.45)
+    assert {row["cena_sprzedazy"] for row in monthly.schedule} == {0.553}  # 0,45 × 1,23 = 0,5535

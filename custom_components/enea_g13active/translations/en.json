@@ -195,6 +195,9 @@
       },
       "grid_charge_kw": {
         "name": "Grid charging power"
+      },
+      "rcem_price": {
+        "name": "RCEm price (0 = hourly RCE settlement)"
       }
     }
   }

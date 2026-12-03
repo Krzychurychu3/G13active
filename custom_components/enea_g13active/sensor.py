@@ -19,6 +19,7 @@ from .const import CONF_METER_WINTER_TIME, CONF_SOC_ENTITY
 from .coordinator import G13Coordinator
 from .entity import G13Entity
 from .planner import Mode
+from .tariff import VALID_UNTIL, breakdown
 from .zones import Zone, day_schedule
 
 
@@ -68,6 +69,8 @@ class ZoneSensor(G13Entity, SensorEntity):
         return {
             "plan_dnia": day_schedule(dt_util.now(), winter),
             "nastepna_zmiana": self.coordinator.data.next_change.isoformat(),
+            "cena_zakupu_z_taryfy": breakdown(self.coordinator.data.zone),
+            "taryfa_wazna_do": VALID_UNTIL.isoformat(),
         }
 
 

@@ -23,6 +23,7 @@ import math
 
 from .optimizer import Optimum, Step, StepResult, optimize
 from .prices import PriceSlots, price_at
+from .tariff import DEPOSIT_FACTOR, default_buy_prices
 from .zones import Zone, next_change, next_start_of, zone_at
 
 SunTimes = Callable[[date], "tuple[datetime, datetime] | None"]
@@ -62,7 +63,9 @@ class PlanInput:
     sell_power_kw: float = 5.0
     # ceny zakupu brutto (energia + dystrybucja) w zł/kWh dla każdej strefy
     buy_prices: dict[Zone, float] | None = None
-    sell_factor: float = 1.0
+    sell_factor: float = DEPOSIT_FACTOR
+    # > 0: energia oddana rozliczana po stałej miesięcznej cenie RCEm (zł/kWh)
+    rcem_price: float = 0.0
     efficiency: float = 0.9
     grid_charge_kw: float = 2.0
     horizon_hours: int = 36
@@ -216,11 +219,7 @@ class _Energy:
         return sum(max(pv - load, 0.0) for _, _, _, pv, load in self.steps(start, end))
 
 
-DEFAULT_BUY_PRICES = {
-    Zone.POBOR: 0.69,
-    Zone.POZOSTALE: 0.90,
-    Zone.OGRANICZANIE: 0.97,
-}
+DEFAULT_BUY_PRICES = default_buy_prices()
 
 
 def _floor5(value: float) -> int:
@@ -229,6 +228,8 @@ def _floor5(value: float) -> int:
 
 def _hour_sell_price(data: PlanInput, start: datetime, end: datetime, first: bool):
     """Średnia cena RCE w godzinie; (cena zł/kWh, czy szacowana)."""
+    if data.rcem_price > 0:
+        return data.rcem_price, False
     slots = data.price_slots or []
 
     def mean(a: datetime, b: datetime) -> float | None:
@@ -395,7 +396,9 @@ def make_plan(data: PlanInput) -> Plan:
         result for result in results if change <= result.step.start < next_end
     ]
     current_price = data.rce_price
-    if data.price_slots:
+    if data.rcem_price > 0:
+        current_price = data.rcem_price
+    elif data.price_slots:
         slot_price = price_at(data.price_slots, now)
         if slot_price is not None:
             current_price = slot_price
@@ -406,8 +409,8 @@ def make_plan(data: PlanInput) -> Plan:
             "strefa": result.step.zone,
             "zuzycie_kwh": round(result.step.load_kwh, 2),
             "pv_kwh": round(result.step.pv_kwh, 2),
-            "cena_zakupu": round(result.step.buy_price, 2),
-            "cena_sprzedazy": round(result.step.sell_price, 2),
+            "cena_zakupu": round(result.step.buy_price, 3),
+            "cena_sprzedazy": round(result.step.sell_price, 3),
             "decyzja": result.action,
             "z_sieci_kwh": round(result.grid_import_kwh, 2),
             "do_sieci_kwh": round(result.export_pv_kwh + result.export_battery_kwh, 2),

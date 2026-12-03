@@ -195,6 +195,9 @@
       },
       "grid_charge_kw": {
         "name": "Moc ładowania z sieci"
+      },
+      "rcem_price": {
+        "name": "Cena RCEm (0 = rozliczenie godzinowe RCE)"
       }
     }
   }

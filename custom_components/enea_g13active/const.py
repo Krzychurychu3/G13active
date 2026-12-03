@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from .tariff import DEPOSIT_FACTOR, buy_price_gross
+from .zones import Zone
+
 DOMAIN = "enea_g13active"
 
 # --- konfiguracja (config flow) -------------------------------------------
@@ -37,6 +40,7 @@ SET_PRICE_EXPENSIVE = "price_expensive"
 SET_SELL_FACTOR = "sell_factor_pct"
 SET_EFFICIENCY = "efficiency_pct"
 SET_GRID_CHARGE_POWER = "grid_charge_kw"
+SET_RCEM = "rcem_price"
 
 DEFAULT_SETTINGS: dict[str, float | bool] = {
     SET_ENABLED: False,
@@ -47,11 +51,14 @@ DEFAULT_SETTINGS: dict[str, float | bool] = {
     SET_SELL_PRICE: 0.0,
     SET_LOAD_MARGIN: 10.0,
     SET_SELL_POWER: 5.0,
-    # ceny zakupu brutto (energia + dystrybucja), zł/kWh – do ustawienia z faktury
-    SET_PRICE_CHEAP: 0.69,
-    SET_PRICE_NEUTRAL: 0.90,
-    SET_PRICE_EXPENSIVE: 0.97,
-    SET_SELL_FACTOR: 100.0,
+    # ceny zakupu brutto (energia + dystrybucja), zł/kWh – z taryf Enea, patrz tariff.py
+    SET_PRICE_CHEAP: buy_price_gross(Zone.POBOR),
+    SET_PRICE_NEUTRAL: buy_price_gross(Zone.POZOSTALE),
+    SET_PRICE_EXPENSIVE: buy_price_gross(Zone.OGRANICZANIE),
+    # depozyt prosumencki = cena rynkowa × 1,23
+    SET_SELL_FACTOR: DEPOSIT_FACTOR * 100,
+    # 0 = rozliczenie po godzinowej cenie RCE; > 0 = stała miesięczna cena RCEm
+    SET_RCEM: 0.0,
     SET_EFFICIENCY: 90.0,
     SET_GRID_CHARGE_POWER: 2.0,
 }
@@ -64,3 +71,12 @@ UPDATE_MINUTES = 5
 HISTORY_DAYS = 400
 PRICE_REFRESH_MINUTES = 60
 STORAGE_VERSION = 1
+
+# wartości domyślne z wersji 2.0, zastępowane jednorazowo stawkami z taryfy
+OLD_DEFAULTS: dict[str, float] = {
+    SET_PRICE_CHEAP: 0.69,
+    SET_PRICE_NEUTRAL: 0.90,
+    SET_PRICE_EXPENSIVE: 0.97,
+    SET_SELL_FACTOR: 100.0,
+}
+DEFAULTS_VERSION = 2

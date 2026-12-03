@@ -117,6 +117,9 @@ KEYS = {
     "_zuzycie_drogie": "expensive_load",
     "_nastepna_strefa": "next_zone",
     "_zrodlo": "source",
+    "_cena_tania": "price_cheap",
+    "_cena_droga": "price_expensive",
+    "_wartosc_sprzedazy": "sell_factor_pct",
     "_oszczednosc": "savings",
     "_prognoza_nastepna": "next_zone_load",
     "_zuzycie_poprzednia": "previous_zone_usage",
@@ -423,10 +426,62 @@ async def test_source_and_savings_sensors(hass, inverter, freezer):
     assert source.state == "magazyn"
     plan = source.attributes["plan_godzinowy"]
     assert len(plan) == 24 and plan[0]["strefa"] == "zalecane_ograniczanie"
-    assert plan[0]["cena_zakupu"] == 0.97
+    assert plan[0]["cena_zakupu"] == 1.045  # stawka z taryfy dla drogiej strefy
     assert float(_state(hass, "_oszczednosc").state) > 0
 
     # tania strefa w nocy -> najtaniej z sieci
     freezer.move_to(datetime(2026, 12, 4, 1, 0, tzinfo=TZ))
     await entry.runtime_data.async_refresh()
     assert _state(hass, "_zrodlo").state == "siec"
+
+
+async def test_tariff_defaults_and_validity_warning(hass, inverter, freezer):
+    freezer.move_to(datetime(2026, 12, 3, 14, 0, tzinfo=TZ))
+    entry = await _setup(hass)
+    # energia 0,6187 + dystrybucja zmienna brutto w strefie
+    assert float(_state(hass, "_cena_tania").state) == pytest.approx(0.762)
+    assert float(_state(hass, "_cena_droga").state) == pytest.approx(1.045)
+    assert float(_state(hass, "_wartosc_sprzedazy").state) == pytest.approx(123)
+    zone = _state(hass, "_strefa")
+    assert zone.attributes["cena_zakupu_z_taryfy"]["razem_brutto"] == 1.045
+    assert zone.attributes["taryfa_wazna_do"] == "2026-12-31"
+    assert not any("taryfy ważnej" in note for note in entry.runtime_data.problems)
+
+    # po Nowym Roku integracja przypomina o sprawdzeniu nowej taryfy
+    freezer.move_to(datetime(2027, 1, 2, 14, 0, tzinfo=TZ))
+    await entry.runtime_data.async_refresh()
+    assert any("taryfy ważnej do 31.12.2026" in note for note in entry.runtime_data.problems)
+
+
+async def test_old_example_prices_are_replaced_once(hass, inverter, freezer, hass_storage):
+    """Przykładowe ceny z wersji 2.0 są jednorazowo zastępowane stawkami z taryfy."""
+    from pytest_homeassistant_custom_component.common import mock_restore_cache_with_extra_data
+
+    from homeassistant.core import State
+    from homeassistant.helpers import entity_registry as er
+
+    freezer.move_to(datetime(2026, 12, 3, 14, 0, tzinfo=TZ))
+    entry = MockConfigEntry(domain=DOMAIN, data=USER_INPUT, unique_id=DOMAIN)
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    ids = {}
+    for key in ("price_cheap", "price_expensive"):
+        ids[key] = registry.async_get_or_create(
+            "number", DOMAIN, f"{entry.entry_id}_{key}", config_entry=entry
+        ).entity_id
+
+    def restored(entity_id, value):
+        return (
+            State(entity_id, str(value)),
+            {"native_max_value": 5, "native_min_value": 0, "native_step": 0.001,
+             "native_unit_of_measurement": "zł/kWh", "native_value": value},
+        )
+
+    # 0,69 to stara wartość przykładowa; 1,20 użytkownik wpisał sam
+    mock_restore_cache_with_extra_data(
+        hass, [restored(ids["price_cheap"], 0.69), restored(ids["price_expensive"], 1.20)]
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(ids["price_cheap"]).state) == pytest.approx(0.762)
+    assert float(hass.states.get(ids["price_expensive"]).state) == pytest.approx(1.20)

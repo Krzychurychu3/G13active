@@ -29,6 +29,7 @@ from .const import (
     CONF_RCE_ENTITY,
     CONF_SOC_ENTITY,
     DEFAULT_CAPACITY,
+    DEFAULTS_VERSION,
     DEFAULT_PREFIX,
     DEFAULT_SETTINGS,
     DOMAIN,
@@ -45,6 +46,7 @@ from .const import (
     SET_PRICE_CHEAP,
     SET_PRICE_EXPENSIVE,
     SET_PRICE_NEUTRAL,
+    SET_RCEM,
     SET_SELL,
     SET_SELL_FACTOR,
     SET_SELL_POWER,
@@ -56,6 +58,7 @@ from .history import LoadModel
 from .inverter import DeyeSolarmanController
 from .planner import Plan, PlanInput, make_plan
 from .prices import PSE_URL, PriceSlots, parse_pse
+from .tariff import VALID_UNTIL
 from .zones import Zone, zone_at, zone_start
 
 _LOGGER = logging.getLogger(__name__)
@@ -94,6 +97,8 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
         # stan licznika zużycia na początku bloków stref: ISO czasu -> kWh
         self._marks: dict[str, float] = {}
         self.zone_usage: dict = {}
+        # True: ustawienia zapisane przed wprowadzeniem stawek z taryfy
+        self.migrate_old_defaults = False
         self._prices_fetched: datetime | None = None
 
     # ------------------------------------------------------------------ start
@@ -102,6 +107,9 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
         stored = await self._store.async_load() or {}
         self._latched = dict(stored.get("latched", {}))
         self._marks = dict(stored.get("marks", {}))
+        self.migrate_old_defaults = stored.get("defaults_version", 1) < DEFAULTS_VERSION
+        if self.migrate_old_defaults:
+            self._save()
         if self.controller is not None:
             self.controller.previous_work_mode = stored.get("previous_work_mode")
 
@@ -124,6 +132,7 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
             lambda: {
                 "latched": self._latched,
                 "marks": self._marks,
+                "defaults_version": DEFAULTS_VERSION,
                 "previous_work_mode": (
                     self.controller.previous_work_mode if self.controller else None
                 ),
@@ -415,6 +424,7 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
                 sell_factor=float(settings[SET_SELL_FACTOR]) / 100.0,
                 efficiency=float(settings[SET_EFFICIENCY]) / 100.0,
                 grid_charge_kw=float(settings[SET_GRID_CHARGE_POWER]),
+                rcem_price=float(settings[SET_RCEM]),
             )
         )
 
@@ -423,11 +433,16 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
             problems.append("Brak prognozy PV – przyjmuję produkcję 0 kWh.")
         if self._number(self.conf.get(CONF_SOC_ENTITY)) is None:
             problems.append("Brak odczytu poziomu naładowania magazynu.")
+        if dt_util.now().date() > VALID_UNTIL:
+            problems.append(
+                f"Strefy i ceny pochodzą z taryfy ważnej do {VALID_UNTIL:%d.%m.%Y} – "
+                "sprawdź nową taryfę Enea i zaktualizuj integrację lub ceny."
+            )
         if history_note:
             problems.append(history_note)
         if price_note and settings[SET_SELL]:
             problems.append(price_note)
-        if settings[SET_SELL] and plan.rce_price is None:
+        if settings[SET_SELL] and plan.rce_price is None and not settings[SET_RCEM]:
             problems.append("Brak ceny RCE – sprzedaż z magazynu wstrzymana.")
 
         if settings[SET_ENABLED]:

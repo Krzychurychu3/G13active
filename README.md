@@ -1,4 +1,4 @@
-# Enea G13active – zarządca energii (integracja Home Assistant) v2.0.0
+# Enea G13active – zarządca energii (integracja Home Assistant) v2.1.0
 
 Integracja steruje magazynem energii i odbiornikami pod trzystrefową taryfę
 **G13active** Enei Operator, na podstawie prognozy produkcji PV.
@@ -62,8 +62,8 @@ Reszta doby to „pozostałe godziny”. Tabela jest w pliku `zones.py`
 Co 5 minut integracja układa plan na najbliższe 36 godzin i dla każdej godziny
 porównuje koszty:
 
-- **cenę zakupu z sieci** w danej strefie G13active (trzy liczby do ustawienia
-  z faktury: energia + dystrybucja, brutto),
+- **cenę zakupu z sieci** w danej strefie G13active (energia + dystrybucja,
+  brutto; domyślnie stawki z taryf Enea),
 - **cenę sprzedaży** – rynkową cenę RCE z PSE,
 - **prognozę zużycia domu** z historii licznika,
 - **prognozę produkcji PV** ze wskazanej encji,
@@ -88,6 +88,60 @@ horyzontu.
 
 Założenie: nadwyżka PV ponad zużycie domu najpierw ładuje magazyn, a dopiero
 reszta trafia do sieci (tak pracuje falownik w trybie „Load First”).
+
+## Jak rozlicza Enea, a jak liczy integracja
+
+Stan na 3 grudnia 2026 r. Stawki są w pliku `tariff.py`.
+
+### Pobór z sieci
+
+| Składnik rachunku | Stawka (netto) | W integracji |
+|---|---|---|
+| Energia czynna – Taryfa Enea S.A. 2026, G13active | 0,5030 zł/kWh (0,6187 brutto), ta sama w każdej strefie | wliczona w cenę zakupu |
+| Stawka sieciowa zmienna – zalecany pobór | 0,0730 zł/kWh | wliczona |
+| Stawka sieciowa zmienna – pozostałe godziny | 0,2456 zł/kWh | wliczona |
+| Stawka sieciowa zmienna – zalecane ograniczanie | 0,3032 zł/kWh | wliczona |
+| Stawka jakościowa | 0,0332 zł/kWh | wliczona |
+| Opłata OZE | 0,0073 zł/kWh | wliczona |
+| Opłata kogeneracyjna | 0,0030 zł/kWh | wliczona |
+| Składnik stały stawki sieciowej, opłata abonamentowa | zł/miesiąc | pominięte – nie zależą od pory poboru |
+| Opłata mocowa (gospodarstwa domowe) | ryczałt miesięczny zależny od rocznego zużycia | pominięta – nie zależy od pory poboru |
+
+Domyślne ceny zakupu brutto (z VAT 23%) wynikające z tych stawek:
+
+| Strefa | Cena zakupu |
+|---|---|
+| Zalecany pobór | 0,762 zł/kWh |
+| Pozostałe godziny | 0,974 zł/kWh |
+| Zalecane ograniczanie | 1,045 zł/kWh |
+
+Jeśli masz inną ofertę sprzedawcy niż taryfa (np. cennik z różną ceną energii
+w strefach albo EneoWeekend), wpisz własne ceny w liczbach „Cena zakupu – …”.
+
+### Energia oddana do sieci (net-billing)
+
+| Zasada rozliczenia | W integracji |
+|---|---|
+| Wartość oddanej energii = cena rynkowa × 1,23 i trafia do depozytu prosumenckiego | „Wartość sprzedanej energii” domyślnie 123% |
+| Cena rynkowa: miesięczna RCEm (domyślnie) albo godzinowa RCE po złożeniu oświadczenia u sprzedawcy | liczba „Cena RCEm”: 0 = godzinowa RCE z PSE, powyżej 0 = stała cena miesięczna |
+| Przy ujemnej cenie rynkowej depozyt nie rośnie ani nie maleje | cena ujemna liczona jako 0 |
+| Depozyt pokrywa tylko zakup energii, nie dystrybucję | przyjęte, że każda złotówka depozytu zostanie wykorzystana |
+| Niewykorzystany depozyt po 12 miesiącach: zwrot do 20% (RCEm) albo 30% (RCE) wartości energii oddanej w danym miesiącu | nie jest liczone – przy stałej nadwyżce depozytu obniż „Wartość sprzedanej energii” |
+
+Przy rozliczeniu po RCEm pora oddania energii nie ma znaczenia, więc magazyn
+sprzedaje tylko wtedy, gdy stała cena przewyższa koszt późniejszego odkupienia.
+
+### Strefy
+
+Godziny stref są inne w każdym miesiącu (tabela niżej) i takie same we
+wszystkie dni tygodnia. Integracja wyznacza strefę osobno dla każdej godziny
+planu według miesiąca, w którym ta godzina wypada. Przykład: 28 lutego tania
+strefa kończy się o północy, bo od 1 marca noc to „pozostałe godziny”, a tania
+strefa przenosi się na 10–16. Przyjęto, że Enea stosuje tabelę danego miesiąca
+od północy pierwszego dnia; taryfa nie opisuje tego osobno.
+
+Taryfa dystrybucyjna obowiązuje do 31.12.2026. Po tej dacie integracja
+przypomina w uwagach czujnika „Tryb magazynu” o sprawdzeniu nowych stawek.
 
 ### Prognoza zużycia z historii
 
@@ -125,8 +179,8 @@ niezależnie od stref G13active. Ceny są najniższe w słoneczne południe
 - Przełącznik **Sprzedaż z magazynu** (domyślnie wyłączony) pozwala
   optymalizatorowi oddawać energię z magazynu. Sprzedaje tylko wtedy, gdy to
   obniża rachunek, w godzinach z najwyższą ceną.
-- **Wartość sprzedanej energii (% RCE)** – ile złotówki z RCE faktycznie jest dla
-  Ciebie warte (domyślnie 100%). Obniż, jeśli depozytu nie wykorzystujesz w całości.
+- **Wartość sprzedanej energii (% RCE)** – domyślnie 123%, bo depozyt to cena
+  rynkowa × 1,23. Obniż, jeśli depozytu nie wykorzystujesz w całości.
 - **Minimalna cena sprzedaży RCE** działa jak bezpiecznik: poniżej niej magazyn
   nie sprzedaje (domyślnie 0, czyli decyduje sam rachunek).
 - Przy nadwyżce PV magazyn nie sprzedaje – wtedy do sieci idzie sama nadwyżka.
@@ -149,18 +203,18 @@ znaczenia.
   są z licznika zużycia domu i bez niego pozostają puste.
 - **Czujniki binarne:** tani prąd, drogi prąd – do własnych automatyzacji.
 - **Przełączniki:** sterowanie automatyczne, sprzedaż z magazynu.
-- **Liczby – ceny:** cena zakupu w strefie zalecanego poboru (0,69 zł/kWh),
-  w pozostałych godzinach (0,90) i w strefie zalecanego ograniczania (0,97);
-  wartości domyślne są przykładowe – wpisz swoje z faktury.
+- **Liczby – ceny:** cena zakupu w strefie zalecanego poboru (0,762 zł/kWh),
+  w pozostałych godzinach (0,974) i w strefie zalecanego ograniczania (1,045) –
+  domyślnie z taryf Enea na 2026 r.
 - **Liczby – magazyn:** minimalny SOC (15%), sprawność (90%), moc ładowania
   z sieci (2 kW), moc sprzedaży (5 kW).
 - **Liczby – prognozy:** zużycie dobowe domu (15 kWh, gdy brak historii), zapas
   prognozy zużycia (10%), korekta prognozy PV (80%).
-- **Liczby – sprzedaż:** wartość sprzedanej energii (100% RCE), minimalna cena
-  sprzedaży RCE (0 zł/kWh).
+- **Liczby – sprzedaż:** wartość sprzedanej energii (123% ceny rynkowej), cena
+  RCEm (0 = rozliczenie godzinowe), minimalna cena sprzedaży RCE (0 zł/kWh).
 
 ## Stan sprawdzenia
 
-Logika stref i planera oraz cała integracja przeszły 43 testy automatyczne
+Logika stref i planera oraz cała integracja przeszło 49 testów automatyczne
 w Home Assistant 2026.2.3 z udawanym falownikiem. Integracja nie była
 uruchamiana na prawdziwym falowniku Deye.
