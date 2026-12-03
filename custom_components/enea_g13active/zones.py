@@ -86,6 +86,18 @@ def next_change(when: datetime, meter_on_winter_time: bool = False) -> datetime:
     return probe
 
 
+def zone_start(when: datetime, meter_on_winter_time: bool = False) -> datetime:
+    """Początek trwającego właśnie bloku strefy."""
+    current = zone_at(when, meter_on_winter_time)
+    cursor = when.replace(minute=0, second=0, microsecond=0)
+    for _ in range(72):
+        previous = cursor - timedelta(hours=1)
+        if zone_at(previous, meter_on_winter_time) != current:
+            break
+        cursor = previous
+    return cursor
+
+
 def next_start_of(
     zone: Zone, when: datetime, meter_on_winter_time: bool = False
 ) -> datetime:

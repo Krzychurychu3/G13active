@@ -115,6 +115,10 @@ KEYS = {
     "_poziom": "battery_soc",
     "_cena_rce": "rce_price",
     "_zuzycie_drogie": "expensive_load",
+    "_nastepna_strefa": "next_zone",
+    "_prognoza_nastepna": "next_zone_load",
+    "_zuzycie_poprzednia": "previous_zone_usage",
+    "_zuzycie_biezaca": "current_zone_usage",
     "_tryb_magazynu": "mode",
     "_docelowy_soc": "target_soc",
     "_tani_prad": "cheap",
@@ -366,3 +370,41 @@ async def test_sells_only_in_best_price_quarters(hass, inverter, freezer):
     await coordinator.async_refresh()
     assert _state(hass, "_tryb_magazynu").state == "zasilanie_domu"
     assert hass.states.get(f"select.{P}_work_mode").state == "Zero Export To Load"
+
+
+async def test_zone_usage_sensors_follow_counter(hass, inverter, freezer):
+    counter = "sensor.inverter_total_load_consumption"
+
+    def set_counter(value):
+        hass.states.async_set(counter, str(value), {"unit_of_measurement": "kWh"})
+
+    # 10:02 – początek strefy „pozostałe" (10–13) w grudniu
+    freezer.move_to(datetime(2026, 12, 3, 10, 2, tzinfo=TZ))
+    set_counter(1000.0)
+    entry = await _setup(hass, dict(USER_INPUT, load_energy_entity=counter))
+    coordinator = entry.runtime_data
+    assert _state(hass, "_nastepna_strefa").state == "zalecane_ograniczanie"
+    assert float(_state(hass, "_prognoza_nastepna").state) == pytest.approx(15 / 24 * 7, abs=0.01)
+    assert float(_state(hass, "_zuzycie_biezaca").state) == 0
+    assert _state(hass, "_zuzycie_poprzednia").state == "unknown"
+
+    freezer.move_to(datetime(2026, 12, 3, 12, 30, tzinfo=TZ))
+    set_counter(1001.8)
+    await coordinator.async_refresh()
+    assert float(_state(hass, "_zuzycie_biezaca").state) == pytest.approx(1.8)
+
+    # 13:00 – zaczyna się droga strefa; poprzednia (10–13) zużyła 2,5 kWh
+    freezer.move_to(datetime(2026, 12, 3, 13, 0, 10, tzinfo=TZ))
+    set_counter(1002.5)
+    await coordinator.async_refresh()
+    previous = _state(hass, "_zuzycie_poprzednia")
+    assert float(previous.state) == pytest.approx(2.5)
+    assert previous.attributes["strefa"] == "pozostale"
+    assert float(_state(hass, "_zuzycie_biezaca").state) == 0
+    assert _state(hass, "_nastepna_strefa").state == "pozostale"
+
+    freezer.move_to(datetime(2026, 12, 3, 15, 0, tzinfo=TZ))
+    set_counter(1004.0)
+    await coordinator.async_refresh()
+    assert float(_state(hass, "_zuzycie_biezaca").state) == pytest.approx(1.5)
+    assert float(_state(hass, "_zuzycie_poprzednia").state) == pytest.approx(2.5)

@@ -14,6 +14,7 @@ from custom_components.enea_g13active.zones import (
     next_change,
     next_start_of,
     zone_at,
+    zone_start,
 )
 
 TZ = ZoneInfo("Europe/Warsaw")
@@ -345,3 +346,16 @@ def test_planner_waits_for_price_peak():
     # mała moc -> potrzeba więcej kwadransów, więc sprzedaż także o 19
     slow = plan(at(7, 3, 19, 10), soc=100, **dict(common, sell_power_kw=2.0))
     assert slow.selling
+
+
+def test_zone_start_and_zone_blocks():
+    assert zone_start(at(12, 3, 12, 26)) == at(12, 3, 10)
+    assert zone_start(at(12, 4, 2)) == at(12, 3, 23)
+    assert zone_start(at(12, 3, 13)) == at(12, 3, 13)
+    # 12:26 w grudniu: bieżąca strefa (pozostałe) do 13:00, następna droga 13–20
+    result = plan(at(12, 3, 12, 30), soc=60, forecast_kwh=4.0, daily_load_kwh=24)
+    assert result.current_zone_rest_load_kwh == pytest.approx(0.5)
+    assert result.next_zone == Zone.OGRANICZANIE
+    assert result.next_zone_end == at(12, 3, 20)
+    assert result.next_zone_load_kwh == pytest.approx(7.0)
+    assert 0 < result.next_zone_pv_kwh < 4.0 * 0.8

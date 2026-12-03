@@ -37,6 +37,10 @@ async def async_setup_entry(
             NextCheapSensor(coordinator),
             ExpensiveLoadSensor(coordinator),
             RcePriceSensor(coordinator),
+            NextZoneSensor(coordinator),
+            *(PlanEnergySensor(coordinator, *spec) for spec in PLAN_ENERGY_SENSORS),
+            PreviousZoneUsageSensor(coordinator),
+            CurrentZoneUsageSensor(coordinator),
         ]
     )
 
@@ -255,3 +259,120 @@ class RcePriceSensor(G13Entity, SensorEntity):
                 attrs[f"max_{name}"] = round(max(values), 3)
                 attrs[f"min_{name}"] = round(min(values), 3)
         return attrs
+
+
+class NextZoneSensor(G13Entity, SensorEntity):
+    """Strefa, która zacznie się po bieżącej."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [zone.value for zone in Zone]
+    _attr_icon = "mdi:clock-fast"
+
+    def __init__(self, coordinator: G13Coordinator) -> None:
+        super().__init__(coordinator, "next_zone")
+
+    @property
+    def native_value(self) -> str | None:
+        zone = self.coordinator.data.next_zone
+        return zone.value if zone else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        plan = self.coordinator.data
+        return {
+            "od": plan.next_change.isoformat(),
+            "do": plan.next_zone_end.isoformat() if plan.next_zone_end else None,
+        }
+
+
+# klucz, pole planu, ikona
+PLAN_ENERGY_SENSORS = (
+    ("current_zone_rest_load", "current_zone_rest_load_kwh", "mdi:home-lightning-bolt-outline"),
+    ("next_zone_load", "next_zone_load_kwh", "mdi:home-clock-outline"),
+    ("next_zone_pv", "next_zone_pv_kwh", "mdi:solar-power-variant-outline"),
+)
+
+
+class PlanEnergySensor(G13Entity, SensorEntity):
+    """Prognoza energii (zużycie lub produkcja PV) dla bloku strefy."""
+
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_device_class = SensorDeviceClass.ENERGY_STORAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, coordinator: G13Coordinator, key: str, field: str, icon: str) -> None:
+        super().__init__(coordinator, key)
+        self._field = field
+        self._attr_icon = icon
+
+    @property
+    def native_value(self) -> float:
+        return getattr(self.coordinator.data, self._field)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        plan = self.coordinator.data
+        if self._field == "current_zone_rest_load_kwh":
+            return {"strefa": plan.zone.value, "do": plan.next_change.isoformat()}
+        return {
+            "strefa": plan.next_zone.value if plan.next_zone else None,
+            "od": plan.next_change.isoformat(),
+            "do": plan.next_zone_end.isoformat() if plan.next_zone_end else None,
+        }
+
+
+class _ZoneUsageSensor(G13Entity, SensorEntity):
+    """Rzeczywiste zużycie z licznika domu w bloku strefy."""
+
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_device_class = SensorDeviceClass.ENERGY_STORAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+
+
+class PreviousZoneUsageSensor(_ZoneUsageSensor):
+    """Zużycie w poprzedniej strefie."""
+
+    _attr_icon = "mdi:history"
+
+    def __init__(self, coordinator: G13Coordinator) -> None:
+        super().__init__(coordinator, "previous_zone_usage")
+
+    @property
+    def native_value(self) -> float | None:
+        return self.coordinator.zone_usage.get("previous_kwh")
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        usage = self.coordinator.zone_usage
+        if not usage:
+            return {"uwaga": "Wskaż licznik zużycia domu w ustawieniach integracji."}
+        return {
+            "strefa": usage["previous_zone"].value,
+            "od": usage["previous_start"].isoformat(),
+            "do": usage["previous_end"].isoformat(),
+        }
+
+
+class CurrentZoneUsageSensor(_ZoneUsageSensor):
+    """Zużycie od początku bieżącej strefy."""
+
+    _attr_icon = "mdi:counter"
+
+    def __init__(self, coordinator: G13Coordinator) -> None:
+        super().__init__(coordinator, "current_zone_usage")
+
+    @property
+    def native_value(self) -> float | None:
+        return self.coordinator.zone_usage.get("current_kwh")
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        usage = self.coordinator.zone_usage
+        if not usage:
+            return {"uwaga": "Wskaż licznik zużycia domu w ustawieniach integracji."}
+        return {
+            "strefa": self.coordinator.data.zone.value,
+            "od": usage["current_start"].isoformat(),
+        }

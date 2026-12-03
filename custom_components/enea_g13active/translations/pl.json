@@ -104,6 +104,29 @@
       },
       "rce_price": {
         "name": "Cena RCE"
+      },
+      "next_zone": {
+        "name": "Następna strefa",
+        "state": {
+          "zalecany_pobor": "Zalecany pobór",
+          "pozostale": "Pozostałe godziny",
+          "zalecane_ograniczanie": "Zalecane ograniczanie"
+        }
+      },
+      "current_zone_rest_load": {
+        "name": "Prognoza zużycia do końca strefy"
+      },
+      "next_zone_load": {
+        "name": "Prognoza zużycia w następnej strefie"
+      },
+      "next_zone_pv": {
+        "name": "Prognoza PV w następnej strefie"
+      },
+      "previous_zone_usage": {
+        "name": "Zużycie w poprzedniej strefie"
+      },
+      "current_zone_usage": {
+        "name": "Zużycie w bieżącej strefie"
       }
     },
     "binary_sensor": {

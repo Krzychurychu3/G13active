@@ -104,6 +104,29 @@
       },
       "rce_price": {
         "name": "RCE price"
+      },
+      "next_zone": {
+        "name": "Next zone",
+        "state": {
+          "zalecany_pobor": "Recommended consumption",
+          "pozostale": "Other hours",
+          "zalecane_ograniczanie": "Recommended reduction"
+        }
+      },
+      "current_zone_rest_load": {
+        "name": "Consumption forecast until zone end"
+      },
+      "next_zone_load": {
+        "name": "Consumption forecast in next zone"
+      },
+      "next_zone_pv": {
+        "name": "PV forecast in next zone"
+      },
+      "previous_zone_usage": {
+        "name": "Consumption in previous zone"
+      },
+      "current_zone_usage": {
+        "name": "Consumption in current zone"
       }
     },
     "binary_sensor": {

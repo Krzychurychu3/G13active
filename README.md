@@ -1,4 +1,4 @@
-# Enea G13active – zarządca energii (integracja Home Assistant) v1.1.0
+# Enea G13active – zarządca energii (integracja Home Assistant) v1.2.0
 
 Integracja steruje magazynem energii i odbiornikami pod trzystrefową taryfę
 **G13active** Enei Operator, na podstawie prognozy produkcji PV.
@@ -123,6 +123,10 @@ znaczenia.
   cena RCE (z planowanymi kwadransami sprzedaży w atrybutach), strefa (z planem dnia w atrybutach), tryb magazynu (z opisem
   decyzji i uwagami), docelowy SOC, energia potrzebna do taniej strefy,
   następna zmiana strefy, początek taniej strefy.
+- **Czujniki stref:** następna strefa, prognoza zużycia do końca bieżącej strefy,
+  prognoza zużycia w następnej strefie, prognoza PV w następnej strefie, zużycie
+  w bieżącej strefie (dotąd) i zużycie w poprzedniej strefie. Dwa ostatnie liczone
+  są z licznika zużycia domu i bez niego pozostają puste.
 - **Czujniki binarne:** tani prąd, drogi prąd – do własnych automatyzacji.
 - **Przełączniki:** sterowanie automatyczne, sprzedaż z magazynu, magazyn
   w pozostałych godzinach.
@@ -132,6 +136,6 @@ znaczenia.
 
 ## Stan sprawdzenia
 
-Logika stref i planera oraz cała integracja przeszły 42 testy automatyczne
+Logika stref i planera oraz cała integracja przeszły 44 testy automatyczne
 w Home Assistant 2026.2.3 z udawanym falownikiem. Integracja nie była
 uruchamiana na prawdziwym falowniku Deye.

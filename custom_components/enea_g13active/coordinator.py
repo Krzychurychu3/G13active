@@ -51,7 +51,7 @@ from .history import LoadModel
 from .inverter import DeyeSolarmanController
 from .planner import Plan, PlanInput, make_plan
 from .prices import PSE_URL, PriceSlots, parse_pse
-from .zones import Zone
+from .zones import Zone, zone_at, zone_start
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,6 +86,9 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
         self.load_model: LoadModel | None = None
         self._history_day: date | None = None
         self.prices: PriceSlots = []
+        # stan licznika zużycia na początku bloków stref: ISO czasu -> kWh
+        self._marks: dict[str, float] = {}
+        self.zone_usage: dict = {}
         self._prices_fetched: datetime | None = None
 
     # ------------------------------------------------------------------ start
@@ -93,6 +96,7 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
         """Wczytaj zapamiętane dane i włącz wyzwalanie o pełnych godzinach."""
         stored = await self._store.async_load() or {}
         self._latched = dict(stored.get("latched", {}))
+        self._marks = dict(stored.get("marks", {}))
         if self.controller is not None:
             self.controller.previous_work_mode = stored.get("previous_work_mode")
 
@@ -114,6 +118,7 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
         self._store.async_delay_save(
             lambda: {
                 "latched": self._latched,
+                "marks": self._marks,
                 "previous_work_mode": (
                     self.controller.previous_work_mode if self.controller else None
                 ),
@@ -238,6 +243,92 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
             )
         return None
 
+    async def _async_stat_sum(
+        self, entity_id: str, start: datetime, end: datetime, period: str
+    ) -> float | None:
+        """Zużycie w przedziale policzone ze statystyk rejestratora."""
+        if end <= start or "recorder" not in self.hass.config.components:
+            return None
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import (
+            statistics_during_period,
+        )
+
+        try:
+            rows = await get_instance(self.hass).async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                dt_util.as_utc(start),
+                dt_util.as_utc(end),
+                {entity_id},
+                period,
+                {"energy": UnitOfEnergy.KILO_WATT_HOUR},
+                {"change"},
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        values = [
+            row["change"] for row in rows.get(entity_id, []) if row.get("change") is not None
+        ]
+        return float(sum(values)) if values else None
+
+    async def _async_track_zone_usage(self, now: datetime) -> None:
+        """Rzeczywiste zużycie w bieżącej i poprzedniej strefie (z licznika)."""
+        entity_id = self.conf.get(CONF_LOAD_ENERGY)
+        if not entity_id:
+            self.zone_usage = {}
+            return
+        winter = bool(self.conf.get(CONF_METER_WINTER_TIME, False))
+        current_start = zone_start(now, winter)
+        previous_start = zone_start(current_start - timedelta(minutes=1), winter)
+        current_key = current_start.isoformat()
+        previous_key = previous_start.isoformat()
+        counter = self._energy_kwh(entity_id)
+        changed = False
+
+        if counter is not None and current_key not in self._marks:
+            if (now - current_start) <= timedelta(minutes=UPDATE_MINUTES + 1):
+                self._marks[current_key] = counter
+            else:
+                # integracja nie działała na początku strefy – odtwórz ze statystyk
+                since = await self._async_stat_sum(entity_id, current_start, now, "5minute")
+                if since is not None:
+                    self._marks[current_key] = counter - since
+            changed = current_key in self._marks
+
+        current_kwh = None
+        if counter is not None and current_key in self._marks:
+            current_kwh = counter - self._marks[current_key]
+            if current_kwh < 0:  # licznik został wyzerowany
+                self._marks[current_key] = counter
+                current_kwh, changed = 0.0, True
+
+        previous_kwh = None
+        if current_key in self._marks and previous_key in self._marks:
+            previous_kwh = self._marks[current_key] - self._marks[previous_key]
+            if previous_kwh < 0:
+                previous_kwh = None
+        if previous_kwh is None:
+            previous_kwh = await self._async_stat_sum(
+                entity_id, previous_start, current_start, "hour"
+            )
+
+        keep = {current_key, previous_key}
+        for key in [key for key in self._marks if key not in keep]:
+            del self._marks[key]
+            changed = True
+        if changed:
+            self._save()
+
+        self.zone_usage = {
+            "current_kwh": None if current_kwh is None else round(current_kwh, 2),
+            "current_start": current_start,
+            "previous_kwh": None if previous_kwh is None else round(previous_kwh, 2),
+            "previous_zone": zone_at(previous_start, winter),
+            "previous_start": previous_start,
+            "previous_end": current_start,
+        }
+
     def _load_between(self, start: datetime, end: datetime) -> float | None:
         if self.load_model is None or not self.load_model.ready:
             return None
@@ -293,6 +384,7 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
         settings = self.settings
         history_note = await self._async_refresh_history()
         price_note = await self._async_refresh_prices()
+        await self._async_track_zone_usage(dt_util.now())
         plan = make_plan(
             PlanInput(
                 now=dt_util.now(),

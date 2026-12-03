@@ -81,11 +81,18 @@ class Plan:
     sell_slots: tuple[datetime, ...] = ()
     rce_price: float | None = None
     load_from_history: bool = False
+    # zużycie i produkcja w blokach stref
+    current_zone_rest_load_kwh: float = 0.0
+    next_zone: Zone | None = None
+    next_zone_end: datetime | None = None
+    next_zone_load_kwh: float = 0.0
+    next_zone_pv_kwh: float = 0.0
 
     def as_dict(self) -> dict:
         data = asdict(self)
         data["zone"] = self.zone.value
         data["mode"] = self.mode.value
+        data["next_zone"] = self.next_zone.value if self.next_zone else None
         data["sell_slots"] = [slot.isoformat() for slot in self.sell_slots]
         return data
 
@@ -310,6 +317,11 @@ def make_plan(data: PlanInput) -> Plan:
             )
 
     expensive = energy.expensive_load(now, cheap_start)
+    rest_load = sum(load for *_, load in energy.steps(now, change))
+    next_end = next_change(change, winter)
+    next_steps = list(energy.steps(change, next_end))
+    next_load = sum(step[4] for step in next_steps)
+    next_pv = sum(step[3] for step in next_steps)
 
     return Plan(
         zone=zone,
@@ -327,4 +339,9 @@ def make_plan(data: PlanInput) -> Plan:
         sell_slots=sell_slots,
         rce_price=current_price,
         load_from_history=energy.history_used,
+        current_zone_rest_load_kwh=round(rest_load, 2),
+        next_zone=zone_at(change, winter),
+        next_zone_end=next_end,
+        next_zone_load_kwh=round(next_load, 2),
+        next_zone_pv_kwh=round(next_pv, 2),
     )
