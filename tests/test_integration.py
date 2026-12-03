@@ -101,6 +101,7 @@ async def inverter(hass: HomeAssistant):
 
 KEYS = {
     "_strefa": "zone",
+    "_poziom": "battery_soc",
     "_tryb_magazynu": "mode",
     "_docelowy_soc": "target_soc",
     "_tani_prad": "cheap",
@@ -288,3 +289,19 @@ async def test_options_flow_changes_configuration(hass, inverter, freezer):
     assert coordinator.conf["battery_capacity_kwh"] == 20.0
     assert coordinator.conf["rce_price_entity"] is None
     assert not coordinator.conf["managed_loads"]
+
+
+async def test_battery_level_sensor_follows_source(hass, inverter, freezer):
+    freezer.move_to(datetime(2026, 12, 3, 11, 34, tzinfo=TZ))
+    await _setup(hass)
+    sensor = _state(hass, "_poziom")
+    assert float(sensor.state) == 20
+    assert sensor.attributes["unit_of_measurement"] == "%"
+    assert sensor.attributes["device_class"] == "battery"
+    # zmiana w falowniku widoczna od razu, bez czekania na przeliczenie planu
+    hass.states.async_set("sensor.inverter_battery", "57", {"unit_of_measurement": "%"})
+    await hass.async_block_till_done()
+    assert float(_state(hass, "_poziom").state) == 57
+    hass.states.async_set("sensor.inverter_battery", "unavailable")
+    await hass.async_block_till_done()
+    assert _state(hass, "_poziom").state == "unknown"

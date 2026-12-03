@@ -92,6 +92,9 @@
       },
       "next_cheap": {
         "name": "Cheap zone start"
+      },
+      "battery_soc": {
+        "name": "Battery level"
       }
     },
     "binary_sensor": {

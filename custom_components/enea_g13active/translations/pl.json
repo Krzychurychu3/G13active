@@ -81,25 +81,54 @@
           "sprzedaz": "Sprzedaż do sieci"
         }
       },
-      "target_soc": { "name": "Docelowy SOC" },
-      "need": { "name": "Energia potrzebna do taniej strefy" },
-      "next_change": { "name": "Następna zmiana strefy" },
-      "next_cheap": { "name": "Początek taniej strefy" }
+      "target_soc": {
+        "name": "Docelowy SOC"
+      },
+      "need": {
+        "name": "Energia potrzebna do taniej strefy"
+      },
+      "next_change": {
+        "name": "Następna zmiana strefy"
+      },
+      "next_cheap": {
+        "name": "Początek taniej strefy"
+      },
+      "battery_soc": {
+        "name": "Poziom naładowania magazynu"
+      }
     },
     "binary_sensor": {
-      "cheap": { "name": "Tani prąd" },
-      "expensive": { "name": "Drogi prąd" }
+      "cheap": {
+        "name": "Tani prąd"
+      },
+      "expensive": {
+        "name": "Drogi prąd"
+      }
     },
     "switch": {
-      "enabled": { "name": "Sterowanie automatyczne" },
-      "sell_enabled": { "name": "Sprzedaż z magazynu" },
-      "use_battery_in_neutral": { "name": "Magazyn w pozostałych godzinach" }
+      "enabled": {
+        "name": "Sterowanie automatyczne"
+      },
+      "sell_enabled": {
+        "name": "Sprzedaż z magazynu"
+      },
+      "use_battery_in_neutral": {
+        "name": "Magazyn w pozostałych godzinach"
+      }
     },
     "number": {
-      "daily_load_kwh": { "name": "Zużycie dobowe domu" },
-      "forecast_factor_pct": { "name": "Korekta prognozy PV" },
-      "min_soc": { "name": "Minimalny SOC" },
-      "sell_min_price": { "name": "Minimalna cena sprzedaży RCE" }
+      "daily_load_kwh": {
+        "name": "Zużycie dobowe domu"
+      },
+      "forecast_factor_pct": {
+        "name": "Korekta prognozy PV"
+      },
+      "min_soc": {
+        "name": "Minimalny SOC"
+      },
+      "sell_min_price": {
+        "name": "Minimalna cena sprzedaży RCE"
+      }
     }
   }
 }
