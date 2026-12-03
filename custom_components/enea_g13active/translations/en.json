@@ -1,0 +1,131 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Enea G13active – energy manager",
+        "description": "Pick the entities the integration should use. Inverter control is off after installation – turn it on with the “Automatic control” switch.",
+        "data": {
+          "forecast_tomorrow_entity": "PV production forecast for tomorrow",
+          "forecast_today_entity": "PV production forecast for today (whole day)",
+          "battery_soc_entity": "Battery state of charge (%)",
+          "battery_capacity_kwh": "Battery capacity",
+          "inverter_type": "Inverter control",
+          "inverter_prefix": "Inverter entity prefix",
+          "rce_price_entity": "Current RCE price (for selling from the battery)",
+          "managed_loads": "Loads switched on in the cheap zone",
+          "meter_on_winter_time": "Meter runs on winter time all year"
+        },
+        "data_description": {
+          "forecast_tomorrow_entity": "Required. E.g. sensor.energy_production_tomorrow from Forecast.Solar (kWh or Wh).",
+          "forecast_today_entity": "Recommended. Forecast for the whole current day, not “remaining”.",
+          "battery_soc_entity": "E.g. sensor.inverter_battery.",
+          "inverter_prefix": "For entities like number.inverter_program_1_soc enter: inverter.",
+          "rce_price_entity": "Optional. Sensor with the RCE price in PLN/MWh or PLN/kWh.",
+          "managed_loads": "Optional. Turned on when the recommended-consumption zone starts and off when it ends.",
+          "meter_on_winter_time": "Tick only if your meter's zones are shifted by one hour in summer."
+        }
+      }
+    },
+    "error": {
+      "inverter_entities_missing": "Inverter entities not found, e.g.: {missing}. Fix the prefix or choose to run without control."
+    },
+    "abort": {
+      "already_configured": "The integration is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Enea G13active – settings",
+        "data": {
+          "forecast_tomorrow_entity": "PV production forecast for tomorrow",
+          "forecast_today_entity": "PV production forecast for today (whole day)",
+          "battery_soc_entity": "Battery state of charge (%)",
+          "battery_capacity_kwh": "Battery capacity",
+          "inverter_type": "Inverter control",
+          "inverter_prefix": "Inverter entity prefix",
+          "rce_price_entity": "Current RCE price (for selling from the battery)",
+          "managed_loads": "Loads switched on in the cheap zone",
+          "meter_on_winter_time": "Meter runs on winter time all year"
+        }
+      }
+    },
+    "error": {
+      "inverter_entities_missing": "Inverter entities not found, e.g.: {missing}. Fix the prefix or choose to run without control."
+    }
+  },
+  "selector": {
+    "inverter_type": {
+      "options": {
+        "deye_solarman": "Deye / Sunsynk via Solarman (Time of Use programs)",
+        "none": "No control – sensors and plan only"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "zone": {
+        "name": "Zone",
+        "state": {
+          "zalecany_pobor": "Recommended consumption",
+          "pozostale": "Other hours",
+          "zalecane_ograniczanie": "Recommended reduction"
+        }
+      },
+      "mode": {
+        "name": "Battery mode",
+        "state": {
+          "ladowanie_z_sieci": "Charging from grid",
+          "podtrzymanie": "Hold",
+          "zasilanie_domu": "Powering the house",
+          "sprzedaz": "Selling to grid"
+        }
+      },
+      "target_soc": {
+        "name": "Target SOC"
+      },
+      "need": {
+        "name": "Energy needed until cheap zone"
+      },
+      "next_change": {
+        "name": "Next zone change"
+      },
+      "next_cheap": {
+        "name": "Cheap zone start"
+      }
+    },
+    "binary_sensor": {
+      "cheap": {
+        "name": "Cheap power"
+      },
+      "expensive": {
+        "name": "Expensive power"
+      }
+    },
+    "switch": {
+      "enabled": {
+        "name": "Automatic control"
+      },
+      "sell_enabled": {
+        "name": "Sell from battery"
+      },
+      "use_battery_in_neutral": {
+        "name": "Battery in other hours"
+      }
+    },
+    "number": {
+      "daily_load_kwh": {
+        "name": "Daily house consumption"
+      },
+      "forecast_factor_pct": {
+        "name": "PV forecast correction"
+      },
+      "min_soc": {
+        "name": "Minimum SOC"
+      },
+      "sell_min_price": {
+        "name": "Minimum RCE selling price"
+      }
+    }
+  }
+}

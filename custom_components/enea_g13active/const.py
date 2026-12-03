@@ -1,0 +1,48 @@
+"""Stałe integracji Enea G13active – zarządca energii."""
+
+from __future__ import annotations
+
+DOMAIN = "enea_g13active"
+
+# --- konfiguracja (config flow) -------------------------------------------
+CONF_FORECAST_TOMORROW = "forecast_tomorrow_entity"
+CONF_FORECAST_TODAY = "forecast_today_entity"
+CONF_SOC_ENTITY = "battery_soc_entity"
+CONF_CAPACITY = "battery_capacity_kwh"
+CONF_RCE_ENTITY = "rce_price_entity"
+CONF_LOADS = "managed_loads"
+CONF_INVERTER_TYPE = "inverter_type"
+CONF_INVERTER_PREFIX = "inverter_prefix"
+CONF_METER_WINTER_TIME = "meter_on_winter_time"
+
+INVERTER_DEYE = "deye_solarman"
+INVERTER_NONE = "none"
+
+DEFAULT_CAPACITY = 17.6
+DEFAULT_PREFIX = "inverter"
+
+# --- ustawienia zmieniane z poziomu encji ---------------------------------
+SET_ENABLED = "enabled"
+SET_SELL = "sell_enabled"
+SET_USE_NEUTRAL = "use_battery_in_neutral"
+SET_DAILY_LOAD = "daily_load_kwh"
+SET_FORECAST_FACTOR = "forecast_factor_pct"
+SET_MIN_SOC = "min_soc"
+SET_SELL_PRICE = "sell_min_price"
+
+DEFAULT_SETTINGS: dict[str, float | bool] = {
+    SET_ENABLED: False,
+    SET_SELL: False,
+    SET_USE_NEUTRAL: True,
+    SET_DAILY_LOAD: 15.0,
+    SET_FORECAST_FACTOR: 80.0,
+    SET_MIN_SOC: 15.0,
+    SET_SELL_PRICE: 0.80,
+}
+
+# --- falownik Deye / Sunsynk przez Solarman --------------------------------
+DEYE_PROGRAMS = (1, 2, 3, 4, 5, 6)
+DEYE_SELLING_MODE = "Selling First"
+
+UPDATE_MINUTES = 5
+STORAGE_VERSION = 1

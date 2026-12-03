@@ -1,0 +1,15 @@
+{
+  "domain": "enea_g13active",
+  "name": "Enea G13active – zarządca energii",
+  "codeowners": [
+    "@Krzychurychu3"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/Krzychurychu3/G13active",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Krzychurychu3/G13active/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

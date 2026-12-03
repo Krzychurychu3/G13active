@@ -1,0 +1,290 @@
+"""Testy integracji w prawdziwym Home Assistant (z udawanym falownikiem Deye)."""
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.data_entry_flow import FlowResultType
+
+from custom_components.enea_g13active.const import DOMAIN
+
+TZ = ZoneInfo("Europe/Warsaw")
+P = "inverter"
+
+USER_INPUT = {
+    "forecast_tomorrow_entity": "sensor.energy_production_tomorrow",
+    "forecast_today_entity": "sensor.energy_production_today",
+    "battery_soc_entity": "sensor.inverter_battery",
+    "battery_capacity_kwh": 17.6,
+    "inverter_type": "deye_solarman",
+    "inverter_prefix": "inverter",
+    "rce_price_entity": "sensor.rce",
+    "managed_loads": ["switch.bojler"],
+    "meter_on_winter_time": False,
+}
+
+
+@pytest.fixture(autouse=True)
+def _enable(enable_custom_integrations, monkeypatch):
+    # zamrożony zegar w testach zatrzymałby przerwy między zapisami
+    monkeypatch.setattr("custom_components.enea_g13active.inverter._WRITE_PAUSE", 0)
+    yield
+
+
+@pytest.fixture
+async def inverter(hass: HomeAssistant):
+    """Udawany falownik: encje + usługi, które zapisują stan i liczą zapisy."""
+    await hass.config.async_set_time_zone("Europe/Warsaw")
+    hass.config.latitude = 52.0
+    hass.config.longitude = 19.0
+    writes: list[tuple[str, object]] = []
+
+    for n in range(1, 7):
+        hass.states.async_set(f"number.{P}_program_{n}_soc", "30", {"min": 0, "max": 100})
+        hass.states.async_set(
+            f"select.{P}_program_{n}_charging",
+            "Disabled",
+            {"options": ["Disabled", "Grid", "Generator", "Both"]},
+        )
+    hass.states.async_set(f"switch.{P}_battery_grid_charging", "off")
+    hass.states.async_set(
+        f"select.{P}_work_mode",
+        "Zero Export To Load",
+        {"options": ["Selling First", "Zero Export To Load", "Zero Export To CT"]},
+    )
+    hass.states.async_set(f"select.{P}_time_of_use", "Week")
+    hass.states.async_set("sensor.inverter_battery", "20", {"unit_of_measurement": "%"})
+    hass.states.async_set(
+        "sensor.energy_production_tomorrow", "1.2", {"unit_of_measurement": "kWh"}
+    )
+    hass.states.async_set(
+        "sensor.energy_production_today", "900", {"unit_of_measurement": "Wh"}
+    )
+    hass.states.async_set("sensor.rce", "450", {"unit_of_measurement": "PLN/MWh"})
+    hass.states.async_set("switch.bojler", "off")
+
+    def _entities(call: ServiceCall) -> list[str]:
+        ids = call.data["entity_id"]
+        return [ids] if isinstance(ids, str) else list(ids)
+
+    async def set_value(call: ServiceCall) -> None:
+        for entity_id in _entities(call):
+            writes.append((entity_id, call.data["value"]))
+            attrs = hass.states.get(entity_id).attributes
+            hass.states.async_set(entity_id, str(call.data["value"]), attrs)
+
+    async def select_option(call: ServiceCall) -> None:
+        for entity_id in _entities(call):
+            writes.append((entity_id, call.data["option"]))
+            attrs = hass.states.get(entity_id).attributes
+            hass.states.async_set(entity_id, call.data["option"], attrs)
+
+    async def turn(call: ServiceCall) -> None:
+        for entity_id in _entities(call):
+            writes.append((entity_id, call.service))
+            hass.states.async_set(entity_id, "on" if call.service == "turn_on" else "off")
+
+    def register() -> None:
+        hass.services.async_register("number", "set_value", set_value)
+        hass.services.async_register("select", "select_option", select_option)
+        for domain in ("switch", "homeassistant"):
+            hass.services.async_register(domain, "turn_on", turn)
+            hass.services.async_register(domain, "turn_off", turn)
+
+    register()
+    hass.data["mock_inverter_register"] = register
+    return writes
+
+
+KEYS = {
+    "_strefa": "zone",
+    "_tryb_magazynu": "mode",
+    "_docelowy_soc": "target_soc",
+    "_tani_prad": "cheap",
+    "_drogi_prad": "expensive",
+    "_sterowanie_automatyczne": "enabled",
+    "_sprzedaz_z_magazynu": "sell_enabled",
+}
+
+
+def _state(hass, suffix):
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    matches = [
+        entry.entity_id
+        for entry in registry.entities.values()
+        if entry.platform == DOMAIN
+        and entry.unique_id == f"{entry.config_entry_id}_{KEYS[suffix]}"
+    ]
+    assert len(matches) == 1, matches
+    return hass.states.get(matches[0])
+
+
+async def _setup(hass, data=None):
+    entry = MockConfigEntry(domain=DOMAIN, data=data or USER_INPUT, unique_id=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    # integracja ładuje prawdziwe platformy number/switch, które nadpisują udawane usługi
+    hass.data["mock_inverter_register"]()
+    return entry
+
+
+async def _switch(hass, entity_id, service):
+    # prawdziwa usługa switch została w teście podmieniona – wołamy encję bezpośrednio
+    from homeassistant.helpers import entity_component  # noqa: F401
+
+    platform_entities = hass.data["entity_components"]["switch"].entities
+    entity = next(e for e in platform_entities if e.entity_id == entity_id)
+    if service == "turn_on":
+        await entity.async_turn_on()
+    else:
+        await entity.async_turn_off()
+    await hass.async_block_till_done()
+
+
+async def test_config_flow_requires_forecast_and_checks_inverter(hass, inverter):
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    assert result["type"] is FlowResultType.FORM
+    required = [str(key) for key in result["data_schema"].schema if key.__class__.__name__ == "Required"]
+    assert "forecast_tomorrow_entity" in required
+
+    bad = dict(USER_INPUT, inverter_prefix="falownik")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], bad)
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"inverter_prefix": "inverter_entities_missing"}
+    assert "falownik_program_1_soc" in result["description_placeholders"]["missing"]
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["forecast_tomorrow_entity"] == "sensor.energy_production_tomorrow"
+    await hass.async_block_till_done()
+
+
+async def test_preview_mode_does_not_touch_inverter(hass, inverter, freezer):
+    freezer.move_to(datetime(2026, 12, 3, 23, 30, tzinfo=TZ))
+    await _setup(hass)
+    assert _state(hass, "_strefa").state == "zalecany_pobor"
+    assert _state(hass, "_tryb_magazynu").state == "ladowanie_z_sieci"
+    assert _state(hass, "_tani_prad").state == "on"
+    assert _state(hass, "_drogi_prad").state == "off"
+    assert _state(hass, "_sterowanie_automatyczne").state == "off"
+    assert inverter == []  # nic nie zapisano do falownika
+
+
+async def test_night_charging_then_expensive_zone(hass, inverter, freezer):
+    freezer.move_to(datetime(2026, 12, 3, 23, 30, tzinfo=TZ))
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data
+    await _switch(hass, _state(hass, "_sterowanie_automatyczne").entity_id, "turn_on")
+
+    target = int(float(_state(hass, "_docelowy_soc").state))
+    assert 65 <= target <= 80
+    for n in range(1, 7):
+        assert float(hass.states.get(f"number.{P}_program_{n}_soc").state) == target
+        assert hass.states.get(f"select.{P}_program_{n}_charging").state == "Grid"
+    assert hass.states.get(f"switch.{P}_battery_grid_charging").state == "on"
+    assert hass.states.get(f"select.{P}_work_mode").state == "Zero Export To Load"
+
+    # kolejne przeliczenie bez zmian -> żadnych nowych zapisów
+    count = len(inverter)
+    await coordinator.async_refresh()
+    assert len(inverter) == count
+
+    # magazyn naładowany -> podtrzymanie (SOC 100, bez ładowania z sieci)
+    hass.states.async_set("sensor.inverter_battery", str(target), {"unit_of_measurement": "%"})
+    await coordinator.async_refresh()
+    assert _state(hass, "_tryb_magazynu").state == "podtrzymanie"
+    assert float(hass.states.get(f"number.{P}_program_3_soc").state) == 100
+    assert hass.states.get(f"select.{P}_program_3_charging").state == "Disabled"
+
+    # droga strefa -> dom z magazynu do minimalnego SOC
+    freezer.move_to(datetime(2026, 12, 4, 8, 0, tzinfo=TZ))
+    await coordinator.async_refresh()
+    assert _state(hass, "_strefa").state == "zalecane_ograniczanie"
+    assert _state(hass, "_drogi_prad").state == "on"
+    assert float(hass.states.get(f"number.{P}_program_1_soc").state) == 15
+    assert hass.states.get(f"select.{P}_program_1_charging").state == "Disabled"
+    # odbiornik wyłączony po wyjściu z taniej strefy
+    assert ("switch.bojler", "turn_off") in inverter
+
+    # początek taniej strefy -> odbiornik włączony
+    freezer.move_to(datetime(2026, 12, 4, 23, 0, 10, tzinfo=TZ))
+    await coordinator.async_refresh()
+    assert ("switch.bojler", "turn_on") in inverter
+
+
+async def test_selling_and_restoring_work_mode(hass, inverter, freezer):
+    freezer.move_to(datetime(2026, 7, 3, 19, 0, tzinfo=TZ))
+    hass.states.async_set("sensor.inverter_battery", "100", {"unit_of_measurement": "%"})
+    hass.states.async_set("sensor.energy_production_tomorrow", "40", {"unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.energy_production_today", "40", {"unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.rce", "1200", {"unit_of_measurement": "PLN/MWh"})
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data
+    await _switch(hass, _state(hass, "_sterowanie_automatyczne").entity_id, "turn_on")
+    assert hass.states.get(f"select.{P}_work_mode").state == "Zero Export To Load"
+
+    await _switch(hass, _state(hass, "_sprzedaz_z_magazynu").entity_id, "turn_on")
+    assert _state(hass, "_tryb_magazynu").state == "sprzedaz"
+    assert hass.states.get(f"select.{P}_work_mode").state == "Selling First"
+    floor = float(hass.states.get(f"number.{P}_program_6_soc").state)
+    assert 15 < floor < 100
+
+    # cena spada -> powrót do poprzedniego trybu pracy
+    hass.states.async_set("sensor.rce", "300", {"unit_of_measurement": "PLN/MWh"})
+    await coordinator.async_refresh()
+    assert hass.states.get(f"select.{P}_work_mode").state == "Zero Export To Load"
+    assert _state(hass, "_tryb_magazynu").state == "zasilanie_domu"
+
+
+async def test_turning_control_off_releases_inverter(hass, inverter, freezer):
+    freezer.move_to(datetime(2026, 12, 3, 23, 30, tzinfo=TZ))
+    await _setup(hass)
+    switch_id = _state(hass, "_sterowanie_automatyczne").entity_id
+    await _switch(hass, switch_id, "turn_on")
+    assert hass.states.get(f"select.{P}_program_2_charging").state == "Grid"
+    await _switch(hass, switch_id, "turn_off")
+    for n in range(1, 7):
+        assert float(hass.states.get(f"number.{P}_program_{n}_soc").state) == 15
+        assert hass.states.get(f"select.{P}_program_{n}_charging").state == "Disabled"
+    count = len(inverter)
+    await hass.async_block_till_done()
+    assert len(inverter) == count
+
+
+async def test_without_inverter_and_unload(hass, inverter, freezer):
+    freezer.move_to(datetime(2026, 12, 3, 11, 34, tzinfo=TZ))
+    data = {
+        "forecast_tomorrow_entity": "sensor.energy_production_tomorrow",
+        "battery_soc_entity": "sensor.inverter_battery",
+        "battery_capacity_kwh": 17.6,
+        "inverter_type": "none",
+        "meter_on_winter_time": False,
+    }
+    entry = await _setup(hass, data)
+    assert _state(hass, "_strefa").state == "pozostale"
+    await _switch(hass, _state(hass, "_sterowanie_automatyczne").entity_id, "turn_on")
+    assert inverter == []
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_options_flow_changes_configuration(hass, inverter, freezer):
+    freezer.move_to(datetime(2026, 12, 3, 11, 34, tzinfo=TZ))
+    entry = await _setup(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    changed = dict(USER_INPUT, battery_capacity_kwh=20.0)
+    changed.pop("rce_price_entity")
+    changed.pop("managed_loads")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], changed)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    assert coordinator.conf["battery_capacity_kwh"] == 20.0
+    assert coordinator.conf["rce_price_entity"] is None
+    assert not coordinator.conf["managed_loads"]

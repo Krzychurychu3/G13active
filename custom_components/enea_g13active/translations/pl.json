@@ -1,0 +1,105 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Enea G13active – zarządca energii",
+        "description": "Wskaż encje, z których integracja ma korzystać. Po instalacji sterowanie falownikiem jest wyłączone – włączysz je przełącznikiem „Sterowanie automatyczne”.",
+        "data": {
+          "forecast_tomorrow_entity": "Prognoza produkcji PV na jutro",
+          "forecast_today_entity": "Prognoza produkcji PV na dziś (cała doba)",
+          "battery_soc_entity": "Poziom naładowania magazynu (%)",
+          "battery_capacity_kwh": "Pojemność magazynu",
+          "inverter_type": "Sterowanie falownikiem",
+          "inverter_prefix": "Przedrostek encji falownika",
+          "rce_price_entity": "Aktualna cena RCE (do sprzedaży z magazynu)",
+          "managed_loads": "Odbiorniki włączane w taniej strefie",
+          "meter_on_winter_time": "Licznik przez cały rok pracuje w czasie zimowym"
+        },
+        "data_description": {
+          "forecast_tomorrow_entity": "Wymagane. Np. sensor.energy_production_tomorrow z Forecast.Solar (kWh lub Wh).",
+          "forecast_today_entity": "Zalecane. Prognoza na cały dzisiejszy dzień, nie „pozostało”. Bez niej używana jest wczorajsza prognoza „na jutro”.",
+          "battery_soc_entity": "Np. sensor.inverter_battery.",
+          "inverter_prefix": "Dla encji typu number.inverter_program_1_soc wpisz: inverter.",
+          "rce_price_entity": "Opcjonalne. Czujnik z ceną RCE w zł/MWh lub zł/kWh.",
+          "managed_loads": "Opcjonalne. Włączane na początku strefy zalecanego poboru i wyłączane na jej końcu.",
+          "meter_on_winter_time": "Zaznacz tylko, jeśli latem strefy na Twoim liczniku są przesunięte o godzinę."
+        }
+      }
+    },
+    "error": {
+      "inverter_entities_missing": "Nie znaleziono encji falownika, m.in.: {missing}. Popraw przedrostek albo wybierz pracę bez sterowania."
+    },
+    "abort": {
+      "already_configured": "Integracja jest już skonfigurowana."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Enea G13active – ustawienia",
+        "data": {
+          "forecast_tomorrow_entity": "Prognoza produkcji PV na jutro",
+          "forecast_today_entity": "Prognoza produkcji PV na dziś (cała doba)",
+          "battery_soc_entity": "Poziom naładowania magazynu (%)",
+          "battery_capacity_kwh": "Pojemność magazynu",
+          "inverter_type": "Sterowanie falownikiem",
+          "inverter_prefix": "Przedrostek encji falownika",
+          "rce_price_entity": "Aktualna cena RCE (do sprzedaży z magazynu)",
+          "managed_loads": "Odbiorniki włączane w taniej strefie",
+          "meter_on_winter_time": "Licznik przez cały rok pracuje w czasie zimowym"
+        }
+      }
+    },
+    "error": {
+      "inverter_entities_missing": "Nie znaleziono encji falownika, m.in.: {missing}. Popraw przedrostek albo wybierz pracę bez sterowania."
+    }
+  },
+  "selector": {
+    "inverter_type": {
+      "options": {
+        "deye_solarman": "Deye / Sunsynk przez Solarman (programy Time of Use)",
+        "none": "Bez sterowania – tylko czujniki i plan"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "zone": {
+        "name": "Strefa",
+        "state": {
+          "zalecany_pobor": "Zalecany pobór",
+          "pozostale": "Pozostałe godziny",
+          "zalecane_ograniczanie": "Zalecane ograniczanie"
+        }
+      },
+      "mode": {
+        "name": "Tryb magazynu",
+        "state": {
+          "ladowanie_z_sieci": "Ładowanie z sieci",
+          "podtrzymanie": "Podtrzymanie",
+          "zasilanie_domu": "Zasilanie domu",
+          "sprzedaz": "Sprzedaż do sieci"
+        }
+      },
+      "target_soc": { "name": "Docelowy SOC" },
+      "need": { "name": "Energia potrzebna do taniej strefy" },
+      "next_change": { "name": "Następna zmiana strefy" },
+      "next_cheap": { "name": "Początek taniej strefy" }
+    },
+    "binary_sensor": {
+      "cheap": { "name": "Tani prąd" },
+      "expensive": { "name": "Drogi prąd" }
+    },
+    "switch": {
+      "enabled": { "name": "Sterowanie automatyczne" },
+      "sell_enabled": { "name": "Sprzedaż z magazynu" },
+      "use_battery_in_neutral": { "name": "Magazyn w pozostałych godzinach" }
+    },
+    "number": {
+      "daily_load_kwh": { "name": "Zużycie dobowe domu" },
+      "forecast_factor_pct": { "name": "Korekta prognozy PV" },
+      "min_soc": { "name": "Minimalny SOC" },
+      "sell_min_price": { "name": "Minimalna cena sprzedaży RCE" }
+    }
+  }
+}
