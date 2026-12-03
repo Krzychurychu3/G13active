@@ -1,4 +1,4 @@
-"""Ceny RCE z PSE i wybór najlepszych kwadransów na sprzedaż.
+"""Ceny RCE z PSE.
 
 Moduł nie zależy od Home Assistant.
 
@@ -10,7 +10,6 @@ Ceny na następny dzień pojawiają się zwykle wczesnym popołudniem.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-import math
 
 PSE_URL = "https://api.raporty.pse.pl/api/rce-pln"
 SLOT = timedelta(minutes=15)
@@ -40,34 +39,3 @@ def price_at(slots: PriceSlots, when: datetime) -> float | None:
         if start <= when < start + SLOT:
             return price
     return None
-
-
-def best_sell_slots(
-    slots: PriceSlots,
-    now: datetime,
-    until: datetime,
-    surplus_kwh: float,
-    power_kw: float,
-    min_price: float,
-    allowed=None,
-) -> list[datetime]:
-    """Wybierz najdroższe kwadranse, w których warto oddać nadwyżkę.
-
-    Zwraca początki wybranych kwadransów (od najwcześniejszego). Wybieranych
-    jest tyle kwadransów, ile trzeba, by przy podanej mocy oddać `surplus_kwh`.
-    `allowed(start)` pozwala wykluczyć kwadranse (np. w taniej strefie).
-    """
-    if surplus_kwh <= 0 or power_kw <= 0:
-        return []
-    per_slot = power_kw * 0.25
-    count = max(1, math.ceil(surplus_kwh / per_slot - 1e-9))
-    candidates = [
-        (start, price)
-        for start, price in slots
-        if start + SLOT > now
-        and start < until
-        and price >= min_price
-        and (allowed is None or allowed(start))
-    ]
-    candidates.sort(key=lambda item: (-item[1], item[0]))
-    return sorted(start for start, _ in candidates[:count])

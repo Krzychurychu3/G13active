@@ -1,4 +1,4 @@
-# Enea G13active – zarządca energii (integracja Home Assistant) v1.2.0
+# Enea G13active – zarządca energii (integracja Home Assistant) v2.0.0
 
 Integracja steruje magazynem energii i odbiornikami pod trzystrefową taryfę
 **G13active** Enei Operator, na podstawie prognozy produkcji PV.
@@ -57,19 +57,37 @@ Enei Operator, pkt 2.2.11.
 Reszta doby to „pozostałe godziny”. Tabela jest w pliku `zones.py`
 (`ZONE_TABLE`) – po zmianie taryfy wystarczy ją poprawić.
 
-## Jak działa sterowanie magazynem
+## Jak integracja decyduje
 
-| Strefa | Co robi magazyn |
+Co 5 minut integracja układa plan na najbliższe 36 godzin i dla każdej godziny
+porównuje koszty:
+
+- **cenę zakupu z sieci** w danej strefie G13active (trzy liczby do ustawienia
+  z faktury: energia + dystrybucja, brutto),
+- **cenę sprzedaży** – rynkową cenę RCE z PSE,
+- **prognozę zużycia domu** z historii licznika,
+- **prognozę produkcji PV** ze wskazanej encji,
+- **sprawność magazynu** (domyślnie 90% na cały cykl) i ograniczenia mocy.
+
+Z tych danych wybiera przebieg naładowania magazynu, przy którym rachunek jest
+najniższy (koszt poboru z sieci minus przychód ze sprzedaży), i ustawia
+falownik w jeden z czterech trybów:
+
+| Tryb | Kiedy wygrywa |
 |---|---|
-| Zalecany pobór | Dom bierze prąd z sieci, magazyn nie jest rozładowywany. Jeśli prognoza PV nie pokryje potrzeb do następnej taniej strefy, magazyn ładuje się z sieci do wyliczonego poziomu. |
-| Pozostałe godziny | Magazyn zasila dom, ale zostawia rezerwę na nadchodzące drogie godziny. |
-| Zalecane ograniczanie | Dom zasilany z magazynu do minimalnego SOC. |
+| Ładowanie z sieci | Prąd jest teraz na tyle tani, że po stracie na sprawności nadal zastąpi droższy pobór później. Przy małej różnicy cen magazyn się nie ładuje. |
+| Podtrzymanie (dom z sieci lub PV) | Energia w magazynie jest więcej warta w droższych godzinach albo PV pokrywa dom. |
+| Zasilanie domu z magazynu | Prąd z sieci jest teraz droższy niż wartość energii w magazynie. |
+| Sprzedaż z magazynu | Cena RCE jest wyższa niż koszt późniejszego odkupienia tej energii (albo jutro PV naładuje magazyn za darmo). |
 
-Potrzebny poziom liczony jest godzina po godzinie: zużycie domu minus
-prognozowana produkcja PV (rozłożona między wschodem a zachodem słońca),
-od końca taniej strefy do początku następnej. Zimą tania strefa wypada w nocy
-(ładowanie z sieci przy słabej prognozie), od marca do października – w środku
-dnia, gdy pracuje PV.
+Czujnik **Zalecane źródło energii** pokazuje wynik dla bieżącej godziny (sieć,
+PV albo magazyn), a w atrybucie `plan_godzinowy` jest cały plan: strefa, zużycie,
+PV, ceny, decyzja i poziom magazynu na koniec każdej godziny. Czujniki **Koszt
+planu** i **Oszczędność dzięki magazynowi** podają wynik w złotych dla tego
+horyzontu.
+
+Założenie: nadwyżka PV ponad zużycie domu najpierw ładuje magazyn, a dopiero
+reszta trafia do sieci (tak pracuje falownik w trybie „Load First”).
 
 ### Prognoza zużycia z historii
 
@@ -101,17 +119,17 @@ W net-billingu energia oddana do sieci jest wyceniana po cenie rynkowej RCE,
 niezależnie od stref G13active. Ceny są najniższe w słoneczne południe
 (bywają ujemne – wtedy rozliczane jako 0), a najwyższe wieczorem.
 
-- Nadwyżka z PV trafia do sieci dopiero po naładowaniu magazynu (tak jak dotąd).
-- Integracja sama pobiera z PSE ceny RCE na dziś i jutro (kwadranse; ceny na
-  jutro pojawiają się wczesnym popołudniem).
-- Przełącznik **Sprzedaż z magazynu** (domyślnie wyłączony): integracja liczy
-  nadwyżkę, czyli energię, która nie będzie potrzebna do następnej taniej strefy,
-  i wybiera najdroższe kwadranse przed tą strefą – tyle, ile trzeba, żeby przy
-  ustawionej „Mocy sprzedaży z magazynu” oddać całą nadwyżkę. Tylko w nich
-  falownik przechodzi w tryb „Selling First”; potem wraca poprzedni tryb pracy.
-- Kwadranse z ceną poniżej „Minimalnej ceny sprzedaży RCE” są pomijane.
-- W strefie zalecanego poboru magazyn nigdy nie sprzedaje.
-- Integracja nie ładuje magazynu z sieci po to, żeby go potem sprzedać.
+- Integracja sama pobiera z PSE ceny RCE na dziś i jutro (ceny na jutro pojawiają
+  się wczesnym popołudniem). Dla godzin jeszcze nieopublikowanych przyjmuje cenę
+  z tej samej godziny poprzedniego dnia.
+- Przełącznik **Sprzedaż z magazynu** (domyślnie wyłączony) pozwala
+  optymalizatorowi oddawać energię z magazynu. Sprzedaje tylko wtedy, gdy to
+  obniża rachunek, w godzinach z najwyższą ceną.
+- **Wartość sprzedanej energii (% RCE)** – ile złotówki z RCE faktycznie jest dla
+  Ciebie warte (domyślnie 100%). Obniż, jeśli depozytu nie wykorzystujesz w całości.
+- **Minimalna cena sprzedaży RCE** działa jak bezpiecznik: poniżej niej magazyn
+  nie sprzedaje (domyślnie 0, czyli decyduje sam rachunek).
+- Przy nadwyżce PV magazyn nie sprzedaje – wtedy do sieci idzie sama nadwyżka.
 
 Sprzedaż godzinowa ma sens tylko przy rozliczeniu po godzinowej cenie RCE.
 Przy rozliczeniu po średniej miesięcznej (RCEm) pora oddania energii nie ma
@@ -119,6 +137,8 @@ znaczenia.
 
 ## Encje
 
+- **Czujniki decyzji:** zalecane źródło energii (z planem godzinowym), koszt planu,
+  oszczędność dzięki magazynowi.
 - **Czujniki:** poziom naładowania magazynu, prognoza zużycia w drogich godzinach,
   cena RCE (z planowanymi kwadransami sprzedaży w atrybutach), strefa (z planem dnia w atrybutach), tryb magazynu (z opisem
   decyzji i uwagami), docelowy SOC, energia potrzebna do taniej strefy,
@@ -128,14 +148,19 @@ znaczenia.
   w bieżącej strefie (dotąd) i zużycie w poprzedniej strefie. Dwa ostatnie liczone
   są z licznika zużycia domu i bez niego pozostają puste.
 - **Czujniki binarne:** tani prąd, drogi prąd – do własnych automatyzacji.
-- **Przełączniki:** sterowanie automatyczne, sprzedaż z magazynu, magazyn
-  w pozostałych godzinach.
-- **Liczby:** zużycie dobowe domu (domyślnie 15 kWh), korekta prognozy PV
-  (80%), minimalny SOC (15%), minimalna cena sprzedaży RCE (0,80 zł/kWh),
-  zapas prognozy zużycia (10%), moc sprzedaży z magazynu (5 kW).
+- **Przełączniki:** sterowanie automatyczne, sprzedaż z magazynu.
+- **Liczby – ceny:** cena zakupu w strefie zalecanego poboru (0,69 zł/kWh),
+  w pozostałych godzinach (0,90) i w strefie zalecanego ograniczania (0,97);
+  wartości domyślne są przykładowe – wpisz swoje z faktury.
+- **Liczby – magazyn:** minimalny SOC (15%), sprawność (90%), moc ładowania
+  z sieci (2 kW), moc sprzedaży (5 kW).
+- **Liczby – prognozy:** zużycie dobowe domu (15 kWh, gdy brak historii), zapas
+  prognozy zużycia (10%), korekta prognozy PV (80%).
+- **Liczby – sprzedaż:** wartość sprzedanej energii (100% RCE), minimalna cena
+  sprzedaży RCE (0 zł/kWh).
 
 ## Stan sprawdzenia
 
-Logika stref i planera oraz cała integracja przeszły 44 testy automatyczne
+Logika stref i planera oraz cała integracja przeszły 43 testy automatyczne
 w Home Assistant 2026.2.3 z udawanym falownikiem. Integracja nie była
 uruchamiana na prawdziwym falowniku Deye.

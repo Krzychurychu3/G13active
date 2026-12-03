@@ -116,6 +116,8 @@ KEYS = {
     "_cena_rce": "rce_price",
     "_zuzycie_drogie": "expensive_load",
     "_nastepna_strefa": "next_zone",
+    "_zrodlo": "source",
+    "_oszczednosc": "savings",
     "_prognoza_nastepna": "next_zone_load",
     "_zuzycie_poprzednia": "previous_zone_usage",
     "_zuzycie_biezaca": "current_zone_usage",
@@ -201,7 +203,7 @@ async def test_night_charging_then_expensive_zone(hass, inverter, freezer):
     await _switch(hass, _state(hass, "_sterowanie_automatyczne").entity_id, "turn_on")
 
     target = int(float(_state(hass, "_docelowy_soc").state))
-    assert 65 <= target <= 80
+    assert 70 <= target <= 95
     for n in range(1, 7):
         assert float(hass.states.get(f"number.{P}_program_{n}_soc").state) == target
         assert hass.states.get(f"select.{P}_program_{n}_charging").state == "Grid"
@@ -225,7 +227,9 @@ async def test_night_charging_then_expensive_zone(hass, inverter, freezer):
     await coordinator.async_refresh()
     assert _state(hass, "_strefa").state == "zalecane_ograniczanie"
     assert _state(hass, "_drogi_prad").state == "on"
-    assert float(hass.states.get(f"number.{P}_program_1_soc").state) == 15
+    # dom z magazynu; magazyn pracuje do poziomu, który plan przewiduje na koniec dnia
+    assert _state(hass, "_tryb_magazynu").state == "zasilanie_domu"
+    assert 15 <= float(hass.states.get(f"number.{P}_program_1_soc").state) <= 40
     assert hass.states.get(f"select.{P}_program_1_charging").state == "Disabled"
     # odbiornik wyłączony po wyjściu z taniej strefy
     assert ("switch.bojler", "turn_off") in inverter
@@ -237,7 +241,7 @@ async def test_night_charging_then_expensive_zone(hass, inverter, freezer):
 
 
 async def test_selling_and_restoring_work_mode(hass, inverter, freezer):
-    freezer.move_to(datetime(2026, 7, 3, 19, 0, tzinfo=TZ))
+    freezer.move_to(datetime(2026, 7, 3, 22, 0, tzinfo=TZ))  # po zachodzie słońca
     hass.states.async_set("sensor.inverter_battery", "100", {"unit_of_measurement": "%"})
     hass.states.async_set("sensor.energy_production_tomorrow", "40", {"unit_of_measurement": "kWh"})
     hass.states.async_set("sensor.energy_production_today", "40", {"unit_of_measurement": "kWh"})
@@ -251,10 +255,10 @@ async def test_selling_and_restoring_work_mode(hass, inverter, freezer):
     assert _state(hass, "_tryb_magazynu").state == "sprzedaz"
     assert hass.states.get(f"select.{P}_work_mode").state == "Selling First"
     floor = float(hass.states.get(f"number.{P}_program_6_soc").state)
-    assert 15 < floor < 100
+    assert 15 <= floor < 100
 
-    # cena spada -> powrót do poprzedniego trybu pracy
-    hass.states.async_set("sensor.rce", "300", {"unit_of_measurement": "PLN/MWh"})
+    # cena spada do zera -> sprzedaż nic nie daje, powrót do poprzedniego trybu pracy
+    hass.states.async_set("sensor.rce", "0", {"unit_of_measurement": "PLN/MWh"})
     await coordinator.async_refresh()
     assert hass.states.get(f"select.{P}_work_mode").state == "Zero Export To Load"
     assert _state(hass, "_tryb_magazynu").state == "zasilanie_domu"
@@ -408,3 +412,21 @@ async def test_zone_usage_sensors_follow_counter(hass, inverter, freezer):
     await coordinator.async_refresh()
     assert float(_state(hass, "_zuzycie_biezaca").state) == pytest.approx(1.5)
     assert float(_state(hass, "_zuzycie_poprzednia").state) == pytest.approx(2.5)
+
+
+async def test_source_and_savings_sensors(hass, inverter, freezer):
+    # droga strefa, naładowany magazyn -> najtaniej z magazynu
+    freezer.move_to(datetime(2026, 12, 3, 14, 0, tzinfo=TZ))
+    hass.states.async_set("sensor.inverter_battery", "70", {"unit_of_measurement": "%"})
+    entry = await _setup(hass)
+    source = _state(hass, "_zrodlo")
+    assert source.state == "magazyn"
+    plan = source.attributes["plan_godzinowy"]
+    assert len(plan) == 24 and plan[0]["strefa"] == "zalecane_ograniczanie"
+    assert plan[0]["cena_zakupu"] == 0.97
+    assert float(_state(hass, "_oszczednosc").state) > 0
+
+    # tania strefa w nocy -> najtaniej z sieci
+    freezer.move_to(datetime(2026, 12, 4, 1, 0, tzinfo=TZ))
+    await entry.runtime_data.async_refresh()
+    assert _state(hass, "_zrodlo").state == "siec"

@@ -1,4 +1,4 @@
-"""Przełączniki: sterowanie automatyczne, sprzedaż, użycie magazynu w pozostałych godzinach."""
+"""Przełączniki: sterowanie automatyczne i sprzedaż z magazynu."""
 
 from __future__ import annotations
 
@@ -7,14 +7,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import DEFAULT_SETTINGS, SET_ENABLED, SET_SELL, SET_USE_NEUTRAL
+from .const import DEFAULT_SETTINGS, SET_ENABLED, SET_SELL
 from .coordinator import G13Coordinator
 from .entity import G13Entity
 
 SWITCHES = (
     (SET_ENABLED, "mdi:robot"),
     (SET_SELL, "mdi:transmission-tower-export"),
-    (SET_USE_NEUTRAL, "mdi:battery-clock"),
 )
 
 

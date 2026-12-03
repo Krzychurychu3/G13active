@@ -127,6 +127,20 @@
       },
       "current_zone_usage": {
         "name": "Consumption in current zone"
+      },
+      "source": {
+        "name": "Recommended energy source",
+        "state": {
+          "siec": "Grid",
+          "pv": "PV",
+          "magazyn": "Battery"
+        }
+      },
+      "plan_cost": {
+        "name": "Plan cost (36 h)"
+      },
+      "savings": {
+        "name": "Savings from battery (36 h)"
       }
     },
     "binary_sensor": {
@@ -143,9 +157,6 @@
       },
       "sell_enabled": {
         "name": "Sell from battery"
-      },
-      "use_battery_in_neutral": {
-        "name": "Battery in other hours"
       }
     },
     "number": {
@@ -166,6 +177,24 @@
       },
       "sell_power_kw": {
         "name": "Battery selling power"
+      },
+      "price_cheap": {
+        "name": "Buy price – recommended consumption"
+      },
+      "price_neutral": {
+        "name": "Buy price – other hours"
+      },
+      "price_expensive": {
+        "name": "Buy price – recommended reduction"
+      },
+      "sell_factor_pct": {
+        "name": "Value of sold energy (% of RCE)"
+      },
+      "efficiency_pct": {
+        "name": "Battery efficiency"
+      },
+      "grid_charge_kw": {
+        "name": "Grid charging power"
       }
     }
   }

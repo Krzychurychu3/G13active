@@ -38,6 +38,9 @@ async def async_setup_entry(
             ExpensiveLoadSensor(coordinator),
             RcePriceSensor(coordinator),
             NextZoneSensor(coordinator),
+            SourceSensor(coordinator),
+            MoneySensor(coordinator, "plan_cost", "plan_cost", "mdi:cash-clock"),
+            MoneySensor(coordinator, "savings", "savings", "mdi:piggy-bank-outline"),
             *(PlanEnergySensor(coordinator, *spec) for spec in PLAN_ENERGY_SENSORS),
             PreviousZoneUsageSensor(coordinator),
             CurrentZoneUsageSensor(coordinator),
@@ -97,6 +100,8 @@ class ModeSensor(G13Entity, SensorEntity):
             "planowana_sprzedaz": [
                 dt_util.as_local(slot).strftime("%H:%M") for slot in plan.sell_slots
             ],
+            "zalecane_zrodlo": plan.source,
+            "ceny_szacowane": plan.prices_estimated,
             "uwagi": self.coordinator.problems,
         }
 
@@ -376,3 +381,40 @@ class CurrentZoneUsageSensor(_ZoneUsageSensor):
             "strefa": self.coordinator.data.zone.value,
             "od": usage["current_start"].isoformat(),
         }
+
+
+class SourceSensor(G13Entity, SensorEntity):
+    """Z czego teraz najtaniej zasilać dom: sieć, PV czy magazyn."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["siec", "pv", "magazyn"]
+    _attr_icon = "mdi:source-branch"
+
+    def __init__(self, coordinator: G13Coordinator) -> None:
+        super().__init__(coordinator, "source")
+
+    @property
+    def native_value(self) -> str:
+        return self.coordinator.data.source
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        plan = self.coordinator.data
+        return {"opis": plan.reason, "plan_godzinowy": list(plan.schedule)}
+
+
+class MoneySensor(G13Entity, SensorEntity):
+    """Koszt planu albo oszczędność względem pracy bez magazynu (horyzont ok. 36 h)."""
+
+    _attr_native_unit_of_measurement = "zł"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator: G13Coordinator, key: str, field: str, icon: str) -> None:
+        super().__init__(coordinator, key)
+        self._field = field
+        self._attr_icon = icon
+
+    @property
+    def native_value(self) -> float:
+        return getattr(self.coordinator.data, self._field)

@@ -25,24 +25,35 @@ DEFAULT_PREFIX = "inverter"
 # --- ustawienia zmieniane z poziomu encji ---------------------------------
 SET_ENABLED = "enabled"
 SET_SELL = "sell_enabled"
-SET_USE_NEUTRAL = "use_battery_in_neutral"
 SET_DAILY_LOAD = "daily_load_kwh"
 SET_FORECAST_FACTOR = "forecast_factor_pct"
 SET_MIN_SOC = "min_soc"
 SET_SELL_PRICE = "sell_min_price"
 SET_LOAD_MARGIN = "load_margin_pct"
 SET_SELL_POWER = "sell_power_kw"
+SET_PRICE_CHEAP = "price_cheap"
+SET_PRICE_NEUTRAL = "price_neutral"
+SET_PRICE_EXPENSIVE = "price_expensive"
+SET_SELL_FACTOR = "sell_factor_pct"
+SET_EFFICIENCY = "efficiency_pct"
+SET_GRID_CHARGE_POWER = "grid_charge_kw"
 
 DEFAULT_SETTINGS: dict[str, float | bool] = {
     SET_ENABLED: False,
     SET_SELL: False,
-    SET_USE_NEUTRAL: True,
     SET_DAILY_LOAD: 15.0,
     SET_FORECAST_FACTOR: 80.0,
     SET_MIN_SOC: 15.0,
-    SET_SELL_PRICE: 0.80,
+    SET_SELL_PRICE: 0.0,
     SET_LOAD_MARGIN: 10.0,
     SET_SELL_POWER: 5.0,
+    # ceny zakupu brutto (energia + dystrybucja), zł/kWh – do ustawienia z faktury
+    SET_PRICE_CHEAP: 0.69,
+    SET_PRICE_NEUTRAL: 0.90,
+    SET_PRICE_EXPENSIVE: 0.97,
+    SET_SELL_FACTOR: 100.0,
+    SET_EFFICIENCY: 90.0,
+    SET_GRID_CHARGE_POWER: 2.0,
 }
 
 # --- falownik Deye / Sunsynk przez Solarman --------------------------------

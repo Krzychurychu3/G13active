@@ -36,14 +36,19 @@ from .const import (
     INVERTER_DEYE,
     PRICE_REFRESH_MINUTES,
     SET_DAILY_LOAD,
+    SET_EFFICIENCY,
     SET_ENABLED,
     SET_FORECAST_FACTOR,
+    SET_GRID_CHARGE_POWER,
     SET_LOAD_MARGIN,
     SET_MIN_SOC,
+    SET_PRICE_CHEAP,
+    SET_PRICE_EXPENSIVE,
+    SET_PRICE_NEUTRAL,
     SET_SELL,
+    SET_SELL_FACTOR,
     SET_SELL_POWER,
     SET_SELL_PRICE,
-    SET_USE_NEUTRAL,
     STORAGE_VERSION,
     UPDATE_MINUTES,
 )
@@ -395,7 +400,6 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
                 forecast_factor=float(settings[SET_FORECAST_FACTOR]) / 100.0,
                 forecast=self._forecast,
                 sun_times=self._sun_times,
-                use_battery_in_neutral=bool(settings[SET_USE_NEUTRAL]),
                 sell_enabled=bool(settings[SET_SELL]),
                 rce_price=self._rce_price(),
                 sell_min_price=float(settings[SET_SELL_PRICE]),
@@ -403,6 +407,14 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
                 load_between=self._load_between,
                 price_slots=self.prices or None,
                 sell_power_kw=float(settings[SET_SELL_POWER]),
+                buy_prices={
+                    Zone.POBOR: float(settings[SET_PRICE_CHEAP]),
+                    Zone.POZOSTALE: float(settings[SET_PRICE_NEUTRAL]),
+                    Zone.OGRANICZANIE: float(settings[SET_PRICE_EXPENSIVE]),
+                },
+                sell_factor=float(settings[SET_SELL_FACTOR]) / 100.0,
+                efficiency=float(settings[SET_EFFICIENCY]) / 100.0,
+                grid_charge_kw=float(settings[SET_GRID_CHARGE_POWER]),
             )
         )
 

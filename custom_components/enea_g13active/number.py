@@ -10,9 +10,15 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import (
     DEFAULT_SETTINGS,
     SET_DAILY_LOAD,
+    SET_EFFICIENCY,
     SET_FORECAST_FACTOR,
+    SET_GRID_CHARGE_POWER,
     SET_LOAD_MARGIN,
     SET_MIN_SOC,
+    SET_PRICE_CHEAP,
+    SET_PRICE_EXPENSIVE,
+    SET_PRICE_NEUTRAL,
+    SET_SELL_FACTOR,
     SET_SELL_POWER,
     SET_SELL_PRICE,
 )
@@ -27,6 +33,12 @@ NUMBERS = (
     (SET_SELL_PRICE, 0, 5, 0.05, "zł/kWh", "mdi:cash-plus"),
     (SET_LOAD_MARGIN, 0, 50, 1, PERCENTAGE, "mdi:shield-plus-outline"),
     (SET_SELL_POWER, 0.5, 30, 0.5, UnitOfPower.KILO_WATT, "mdi:transmission-tower-export"),
+    (SET_GRID_CHARGE_POWER, 0.5, 30, 0.5, UnitOfPower.KILO_WATT, "mdi:transmission-tower-import"),
+    (SET_PRICE_CHEAP, 0, 5, 0.01, "zł/kWh", "mdi:cash-check"),
+    (SET_PRICE_NEUTRAL, 0, 5, 0.01, "zł/kWh", "mdi:cash"),
+    (SET_PRICE_EXPENSIVE, 0, 5, 0.01, "zł/kWh", "mdi:cash-remove"),
+    (SET_SELL_FACTOR, 0, 150, 1, PERCENTAGE, "mdi:percent"),
+    (SET_EFFICIENCY, 60, 100, 1, PERCENTAGE, "mdi:battery-heart-variant"),
 )
 
 

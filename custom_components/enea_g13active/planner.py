@@ -2,15 +2,15 @@
 
 Moduł nie zależy od Home Assistant – da się go testować osobno.
 
-Zasada działania:
-* strefa zalecanego poboru (najtańsza): dom bierze prąd z sieci, magazyn nie
-  jest rozładowywany, a jeśli prognoza PV nie pokryje potrzeb do następnej
-  taniej strefy – magazyn jest doładowywany z sieci do wyliczonego poziomu;
-* strefa zalecanego ograniczania (najdroższa): dom zasilany z magazynu;
-* pozostałe godziny: magazyn zasila dom tylko tą energią, która nie będzie
-  potrzebna w nadchodzących drogich godzinach;
-* sprzedaż z magazynu (opcjonalnie): gdy cena RCE jest wysoka, do sieci idzie
-  nadwyżka ponad to, co potrzebne do następnej taniej strefy.
+Decyzje podejmuje optymalizator kosztu (optimizer.py). Dla każdej godziny
+porównuje on cenę zakupu w strefie G13active, cenę sprzedaży RCE, prognozę
+zużycia domu i prognozę produkcji PV, i wybiera najtańszy wariant:
+
+* dom zasilany z sieci, magazyn czeka albo ładuje się z sieci;
+* dom zasilany z magazynu;
+* nadwyżka z magazynu sprzedawana do sieci.
+
+Wynik jest tłumaczony na jedno z czterech ustawień falownika (Mode).
 """
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ from datetime import date, datetime, timedelta
 from enum import StrEnum
 import math
 
-from .prices import SLOT, PriceSlots, best_sell_slots, price_at
+from .optimizer import Optimum, Step, StepResult, optimize
+from .prices import PriceSlots, price_at
 from .zones import Zone, next_change, next_start_of, zone_at
 
 SunTimes = Callable[[date], "tuple[datetime, datetime] | None"]
@@ -50,7 +51,6 @@ class PlanInput:
     forecast_factor: float
     forecast: Forecast
     sun_times: SunTimes
-    use_battery_in_neutral: bool = True
     sell_enabled: bool = False
     rce_price: float | None = None
     sell_min_price: float = 0.8
@@ -60,6 +60,12 @@ class PlanInput:
     # ceny RCE na dziś/jutro (kwadranse); None -> tylko bieżąca cena rce_price
     price_slots: PriceSlots | None = None
     sell_power_kw: float = 5.0
+    # ceny zakupu brutto (energia + dystrybucja) w zł/kWh dla każdej strefy
+    buy_prices: dict[Zone, float] | None = None
+    sell_factor: float = 1.0
+    efficiency: float = 0.9
+    grid_charge_kw: float = 2.0
+    horizon_hours: int = 36
 
 
 @dataclass(slots=True)
@@ -87,6 +93,12 @@ class Plan:
     next_zone_end: datetime | None = None
     next_zone_load_kwh: float = 0.0
     next_zone_pv_kwh: float = 0.0
+    # wynik optymalizacji
+    source: str = "siec"
+    plan_cost: float = 0.0
+    savings: float = 0.0
+    prices_estimated: bool = False
+    schedule: tuple[dict, ...] = ()
 
     def as_dict(self) -> dict:
         data = asdict(self)
@@ -204,8 +216,41 @@ class _Energy:
         return sum(max(pv - load, 0.0) for _, _, _, pv, load in self.steps(start, end))
 
 
+DEFAULT_BUY_PRICES = {
+    Zone.POBOR: 0.69,
+    Zone.POZOSTALE: 0.90,
+    Zone.OGRANICZANIE: 0.97,
+}
+
+
+def _floor5(value: float) -> int:
+    return int(math.floor(value / 5.0 + 1e-9) * 5)
+
+
+def _hour_sell_price(data: PlanInput, start: datetime, end: datetime, first: bool):
+    """Średnia cena RCE w godzinie; (cena zł/kWh, czy szacowana)."""
+    slots = data.price_slots or []
+
+    def mean(a: datetime, b: datetime) -> float | None:
+        values = [price for moment, price in slots if a <= moment < b]
+        return sum(values) / len(values) if values else None
+
+    exact = mean(start, end)
+    if exact is not None:
+        return exact, False
+    # brak opublikowanej ceny: weź tę samą godzinę z poprzednich dni
+    for days in (1, 2):
+        shift = timedelta(days=days)
+        proxy = mean(start - shift, end - shift)
+        if proxy is not None:
+            return proxy, True
+    if first and data.rce_price is not None:
+        return data.rce_price, False
+    return None, True
+
+
 def make_plan(data: PlanInput) -> Plan:
-    """Wyznacz tryb pracy magazynu na teraz."""
+    """Wyznacz najtańszy tryb pracy magazynu na teraz."""
     winter = data.meter_on_winter_time
     now = data.now
     zone = zone_at(now, winter)
@@ -213,115 +258,163 @@ def make_plan(data: PlanInput) -> Plan:
     cheap_start = next_start_of(Zone.POBOR, now, winter)
     energy = _Energy(data)
     capacity = max(data.capacity_kwh, 0.1)
-    min_soc = min(max(data.min_soc, 0.0), 100.0)
+    min_soc = min(max(data.min_soc, 0.0), 95.0)
+    usable = capacity * (100 - min_soc) / 100
+    buy_prices = {**DEFAULT_BUY_PRICES, **(data.buy_prices or {})}
+    soc = data.soc if data.soc is not None else min_soc
+    stored = max(soc - min_soc, 0.0) / 100 * capacity
 
-    def to_soc(kwh: float) -> int:
-        return int(min(max(_ceil5(min_soc + kwh / capacity * 100), _ceil5(min_soc)), 100))
+    def to_soc(stored_kwh: float) -> float:
+        return min_soc + stored_kwh / capacity * 100
 
-    floor = int(round(min_soc))
-    mode = Mode.HOME
+    # ------------------------------------------------ dane godzinowe dla optymalizatora
+    horizon_end = now + timedelta(hours=max(data.horizon_hours, 12))
+    steps: list[Step] = []
+    estimated = False
+    for index, (start, hours, step_zone, pv, load) in enumerate(
+        energy.steps(now, horizon_end)
+    ):
+        end = start + timedelta(hours=hours)
+        raw, guessed = _hour_sell_price(data, start, end, index == 0)
+        estimated = estimated or guessed
+        raw = raw if raw is not None else 0.0
+        steps.append(
+            Step(
+                start=start,
+                hours=hours,
+                zone=step_zone.value,
+                load_kwh=load,
+                pv_kwh=pv,
+                buy_price=buy_prices[step_zone],
+                sell_price=max(raw, 0.0) * data.sell_factor,
+                can_sell=data.sell_enabled and raw >= data.sell_min_price,
+            )
+        )
+
+    optimum: Optimum = optimize(
+        steps,
+        stored_kwh=stored,
+        usable_kwh=usable,
+        efficiency=data.efficiency,
+        charge_kw=max(data.sell_power_kw, data.grid_charge_kw, 1.0),
+        grid_charge_kw=data.grid_charge_kw,
+        discharge_kw=max(data.sell_power_kw, 1.0),
+        end_value=min(buy_prices.values()),
+    )
+    results: list[StepResult] = optimum.steps
+    first = results[0]
+    block = [result for result in results if result.step.start < change]
+
+    # ------------------------------------------------ decyzja -> ustawienie falownika
     grid = False
-    need = 0.0
-    pv = 0.0
+    selling = False
+    grid_charge_block = sum(result.grid_charge_kwh for result in block)
+    block_end_stored = block[-1].soc_end_kwh
+    block_peak_stored = max(result.soc_end_kwh for result in block)
+    buy_now = first.step.buy_price
+    sell_now = first.step.sell_price
 
-    if zone == Zone.POBOR:
-        # ile trzeba mieć w magazynie na koniec taniej strefy
-        need = energy.required(change, cheap_start, data.use_battery_in_neutral)
-        pv = energy.pv_total
-        window_surplus = energy.surplus(now, change)
-        target = to_soc(max(need - window_surplus, 0.0))
-        if need - window_surplus > 0.05 and (data.soc is None or data.soc < target):
+    if first.export_battery_kwh > 0.01 and data.soc is not None:
+        # sprzedaż: do poziomu zaplanowanego na koniec ciągu godzin sprzedaży
+        end_stored = first.soc_end_kwh
+        for result in results[1:]:
+            if result.export_battery_kwh <= 0.01:
+                break
+            end_stored = result.soc_end_kwh
+        mode, selling = Mode.SELL, True
+        floor = min(max(_ceil5(to_soc(end_stored)), _ceil5(min_soc)), 100)
+        reason = (
+            f"Sprzedaż z magazynu: cena RCE {sell_now:.2f} zł/kWh jest teraz wyższa "
+            f"niż wartość tej energii później. Oddaję do poziomu {floor}%."
+        )
+    elif grid_charge_block > 0.05:
+        target = min(max(_ceil5(to_soc(block_peak_stored)), _ceil5(min_soc)), 100)
+        if data.soc is None or data.soc < target:
             mode, floor, grid = Mode.GRID_CHARGE, target, True
             reason = (
-                f"Tania strefa: do następnej taniej strefy potrzeba {need:.1f} kWh, "
-                f"PV da ok. {pv + energy.pv(now, change):.1f} kWh – ładuję z sieci do {target}%."
+                f"Ładowanie z sieci do {target}%: prąd kosztuje teraz {buy_now:.2f} zł/kWh, "
+                "a ta energia zastąpi droższy pobór w kolejnych godzinach."
             )
         else:
             mode, floor = Mode.HOLD, 100
             reason = (
-                "Tania strefa: dom zasilany z sieci, magazyn czeka "
-                f"(potrzeba {need:.1f} kWh jest pokryta)."
+                f"Magazyn naładowany do planowanych {target}%. "
+                f"Dom zasilany z sieci po {buy_now:.2f} zł/kWh."
             )
-    elif zone == Zone.POZOSTALE:
-        if data.use_battery_in_neutral:
-            need = energy.required(now, cheap_start, False)
-            pv = energy.pv_total
-            floor = to_soc(need) if need > 0.05 else int(round(min_soc))
-            if data.soc is not None and data.soc <= floor:
-                mode = Mode.HOLD
-                reason = (
-                    f"Pozostałe godziny: magazyn zostawia {need:.1f} kWh "
-                    f"na drogie godziny (rezerwa {floor}%)."
-                )
-            else:
-                mode = Mode.HOME
-                reason = (
-                    f"Pozostałe godziny: magazyn zasila dom do poziomu {floor}% "
-                    f"(rezerwa {need:.1f} kWh na drogie godziny)."
-                )
-        else:
-            mode, floor = Mode.HOLD, 100
-            reason = "Pozostałe godziny: magazyn czeka na drogą strefę."
+    elif block_end_stored < first.soc_start_kwh - 0.05:
+        mode = Mode.HOME
+        # rezerwa tylko na godziny droższe niż obecna (albo na zaplanowaną sprzedaż);
+        # resztę magazyn może oddać domowi już teraz, gdyby zużycie było większe
+        lowest = first.soc_start_kwh
+        for result in results:
+            if result.grid_charge_kwh > 0.01:
+                break
+            if result.step.buy_price > buy_now + 0.005:
+                break
+            if result.export_battery_kwh > 0.01:
+                break
+            lowest = min(lowest, result.soc_end_kwh)
+        floor = max(_floor5(to_soc(lowest)), int(math.ceil(min_soc)))
+        reason = (
+            f"Dom zasilany z magazynu: prąd z sieci kosztuje teraz {buy_now:.2f} zł/kWh. "
+            f"Magazyn pracuje do poziomu {floor}%."
+        )
     else:
-        need = energy.required(now, cheap_start, data.use_battery_in_neutral)
-        pv = energy.pv_total
-        reason = "Droga strefa: dom zasilany z magazynu."
+        mode, floor = Mode.HOLD, 100
+        if first.step.pv_kwh >= first.step.load_kwh:
+            reason = "Dom zasilany z PV, nadwyżka ładuje magazyn."
+        else:
+            reason = (
+                f"Dom zasilany z sieci po {buy_now:.2f} zł/kWh – energia w magazynie "
+                "jest więcej warta w droższych godzinach."
+            )
 
-    selling = False
-    sell_slots: tuple[datetime, ...] = ()
+    if first.step.pv_kwh >= first.step.load_kwh and first.step.load_kwh > 0:
+        source = "pv"
+    elif mode in (Mode.HOME, Mode.SELL):
+        source = "magazyn"
+    else:
+        source = "siec"
+
+    sell_slots = tuple(
+        result.step.start for result in results if result.export_battery_kwh > 0.01
+    )
+    if sell_slots and not selling:
+        first_sale = sell_slots[0].astimezone(now.tzinfo)
+        reason += f" Sprzedaż nadwyżki zaplanowana na {first_sale:%H:%M}."
+    if estimated and data.sell_enabled:
+        reason += " Część cen RCE jest szacowana (jeszcze nieopublikowane)."
+
+    # ------------------------------------------------ informacje dla czujników
+    need = energy.required(now, cheap_start, True)
+    pv_total = energy.pv_total
+    expensive = energy.expensive_load(now, cheap_start)
+    rest_load = sum(result.step.load_kwh for result in block)
+    next_end = next_change(change, winter)
+    next_block = [
+        result for result in results if change <= result.step.start < next_end
+    ]
     current_price = data.rce_price
     if data.price_slots:
         slot_price = price_at(data.price_slots, now)
         if slot_price is not None:
             current_price = slot_price
 
-    if data.sell_enabled and zone != Zone.POBOR and data.soc is not None:
-        reserve = energy.required(now, cheap_start, data.use_battery_in_neutral)
-        reserve_pv = energy.pv_total
-        sell_floor = min(to_soc(reserve) + 5, 100)
-        surplus = (data.soc - sell_floor) / 100 * capacity
-        sell_now = False
-        if surplus > 0.3 and data.price_slots:
-            tz = now.tzinfo
-            sell_slots = tuple(
-                best_sell_slots(
-                    data.price_slots,
-                    now,
-                    cheap_start,
-                    surplus,
-                    data.sell_power_kw,
-                    data.sell_min_price,
-                    allowed=lambda start: zone_at(start.astimezone(tz), winter)
-                    != Zone.POBOR,
-                )
-            )
-            sell_now = any(start <= now < start + SLOT for start in sell_slots)
-        elif surplus > 0.3 and current_price is not None:
-            sell_now = current_price >= data.sell_min_price
-        if sell_now and data.soc > sell_floor + 2:
-            selling = True
-            mode, floor, grid = Mode.SELL, sell_floor, False
-            need, pv = reserve, reserve_pv
-            reason = (
-                f"Cena RCE {current_price:.2f} zł/kWh – to jeden z najlepszych kwadransów "
-                f"przed tanią strefą. Sprzedaję nadwyżkę {surplus:.1f} kWh "
-                f"do poziomu {sell_floor}%."
-                if data.price_slots
-                else f"Cena RCE {current_price:.2f} zł/kWh ≥ {data.sell_min_price:.2f} – "
-                f"sprzedaję nadwyżkę z magazynu do poziomu {sell_floor}%."
-            )
-        elif sell_slots:
-            first = sell_slots[0].astimezone(now.tzinfo)
-            reason += (
-                f" Nadwyżka {surplus:.1f} kWh czeka na sprzedaż o {first:%H:%M}."
-            )
-
-    expensive = energy.expensive_load(now, cheap_start)
-    rest_load = sum(load for *_, load in energy.steps(now, change))
-    next_end = next_change(change, winter)
-    next_steps = list(energy.steps(change, next_end))
-    next_load = sum(step[4] for step in next_steps)
-    next_pv = sum(step[3] for step in next_steps)
+    schedule = tuple(
+        {
+            "godzina": result.step.start.astimezone(now.tzinfo).strftime("%d.%m %H:%M"),
+            "strefa": result.step.zone,
+            "zuzycie_kwh": round(result.step.load_kwh, 2),
+            "pv_kwh": round(result.step.pv_kwh, 2),
+            "cena_zakupu": round(result.step.buy_price, 2),
+            "cena_sprzedazy": round(result.step.sell_price, 2),
+            "decyzja": result.action,
+            "z_sieci_kwh": round(result.grid_import_kwh, 2),
+            "do_sieci_kwh": round(result.export_pv_kwh + result.export_battery_kwh, 2),
+            "soc_na_koniec": round(to_soc(result.soc_end_kwh)),
+        }
+        for result in results[:24]
+    )
 
     return Plan(
         zone=zone,
@@ -330,7 +423,7 @@ def make_plan(data: PlanInput) -> Plan:
         grid_charge=grid,
         selling=selling,
         need_kwh=round(need, 2),
-        pv_kwh=round(pv, 2),
+        pv_kwh=round(pv_total, 2),
         next_change=change,
         next_cheap_start=cheap_start,
         forecast_missing=energy.missing,
@@ -342,6 +435,11 @@ def make_plan(data: PlanInput) -> Plan:
         current_zone_rest_load_kwh=round(rest_load, 2),
         next_zone=zone_at(change, winter),
         next_zone_end=next_end,
-        next_zone_load_kwh=round(next_load, 2),
-        next_zone_pv_kwh=round(next_pv, 2),
+        next_zone_load_kwh=round(sum(r.step.load_kwh for r in next_block), 2),
+        next_zone_pv_kwh=round(sum(r.step.pv_kwh for r in next_block), 2),
+        source=source,
+        plan_cost=round(optimum.cost, 2),
+        savings=round(optimum.savings, 2),
+        prices_estimated=estimated,
+        schedule=schedule,
     )
