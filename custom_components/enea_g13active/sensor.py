@@ -35,6 +35,8 @@ async def async_setup_entry(
             NeedSensor(coordinator),
             NextChangeSensor(coordinator),
             NextCheapSensor(coordinator),
+            ExpensiveLoadSensor(coordinator),
+            RcePriceSensor(coordinator),
         ]
     )
 
@@ -87,6 +89,10 @@ class ModeSensor(G13Entity, SensorEntity):
             "potrzeba_kwh": plan.need_kwh,
             "prognoza_pv_kwh": plan.pv_kwh,
             "sterowanie_wlaczone": bool(self.coordinator.settings.get("enabled")),
+            "zuzycie_z_historii": plan.load_from_history,
+            "planowana_sprzedaz": [
+                dt_util.as_local(slot).strftime("%H:%M") for slot in plan.sell_slots
+            ],
             "uwagi": self.coordinator.problems,
         }
 
@@ -184,3 +190,68 @@ class BatterySocSensor(G13Entity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         return {"zrodlo": self._source}
+
+
+class ExpensiveLoadSensor(G13Entity, SensorEntity):
+    """Prognozowane zużycie domu w drogich godzinach do następnej taniej strefy."""
+
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_device_class = SensorDeviceClass.ENERGY_STORAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:home-clock"
+
+    def __init__(self, coordinator: G13Coordinator) -> None:
+        super().__init__(coordinator, "expensive_load")
+
+    @property
+    def native_value(self) -> float:
+        return self.coordinator.data.expensive_load_kwh
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        model = self.coordinator.load_model
+        attrs = {
+            "zrodlo": "historia" if self.coordinator.data.load_from_history else "stale_zuzycie_dobowe"
+        }
+        if model is not None:
+            attrs.update(model.summary())
+        return attrs
+
+
+class RcePriceSensor(G13Entity, SensorEntity):
+    """Bieżąca cena RCE (z PSE albo ze wskazanego czujnika)."""
+
+    _attr_native_unit_of_measurement = "zł/kWh"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 3
+    _attr_icon = "mdi:cash-multiple"
+
+    def __init__(self, coordinator: G13Coordinator) -> None:
+        super().__init__(coordinator, "rce_price")
+
+    @property
+    def native_value(self) -> float | None:
+        return self.coordinator.data.rce_price
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        today = dt_util.now().date()
+        by_day: dict[str, list[float]] = {"dzis": [], "jutro": []}
+        for start, price in self.coordinator.prices:
+            local = dt_util.as_local(start)
+            if local.date() == today:
+                by_day["dzis"].append(price)
+            elif local.date() > today:
+                by_day["jutro"].append(price)
+        attrs: dict = {
+            "planowana_sprzedaz": [
+                dt_util.as_local(slot).strftime("%H:%M")
+                for slot in self.coordinator.data.sell_slots
+            ]
+        }
+        for name, values in by_day.items():
+            if values:
+                attrs[f"max_{name}"] = round(max(values), 3)
+                attrs[f"min_{name}"] = round(min(values), 3)
+        return attrs

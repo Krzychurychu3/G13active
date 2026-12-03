@@ -11,18 +11,20 @@
           "battery_capacity_kwh": "Pojemność magazynu",
           "inverter_type": "Sterowanie falownikiem",
           "inverter_prefix": "Przedrostek encji falownika",
-          "rce_price_entity": "Aktualna cena RCE (do sprzedaży z magazynu)",
+          "rce_price_entity": "Czujnik ceny RCE (zapasowy)",
           "managed_loads": "Odbiorniki włączane w taniej strefie",
-          "meter_on_winter_time": "Licznik przez cały rok pracuje w czasie zimowym"
+          "meter_on_winter_time": "Licznik przez cały rok pracuje w czasie zimowym",
+          "load_energy_entity": "Licznik zużycia domu (energia narastająco)"
         },
         "data_description": {
           "forecast_tomorrow_entity": "Wymagane. Np. sensor.energy_production_tomorrow z Forecast.Solar (kWh lub Wh).",
           "forecast_today_entity": "Zalecane. Prognoza na cały dzisiejszy dzień, nie „pozostało”. Bez niej używana jest wczorajsza prognoza „na jutro”.",
           "battery_soc_entity": "Np. sensor.inverter_battery.",
           "inverter_prefix": "Dla encji typu number.inverter_program_1_soc wpisz: inverter.",
-          "rce_price_entity": "Opcjonalne. Czujnik z ceną RCE w zł/MWh lub zł/kWh.",
+          "rce_price_entity": "Opcjonalne. Ceny RCE integracja pobiera sama z PSE; czujnik jest używany tylko, gdy pobranie się nie uda.",
           "managed_loads": "Opcjonalne. Włączane na początku strefy zalecanego poboru i wyłączane na jej końcu.",
-          "meter_on_winter_time": "Zaznacz tylko, jeśli latem strefy na Twoim liczniku są przesunięte o godzinę."
+          "meter_on_winter_time": "Zaznacz tylko, jeśli latem strefy na Twoim liczniku są przesunięte o godzinę.",
+          "load_energy_entity": "Zalecane. Np. sensor.inverter_total_load_consumption. Z jego historii (do 12 miesięcy) liczona jest prognoza zużycia w drogich godzinach."
         }
       }
     },
@@ -44,9 +46,10 @@
           "battery_capacity_kwh": "Pojemność magazynu",
           "inverter_type": "Sterowanie falownikiem",
           "inverter_prefix": "Przedrostek encji falownika",
-          "rce_price_entity": "Aktualna cena RCE (do sprzedaży z magazynu)",
+          "rce_price_entity": "Czujnik ceny RCE (zapasowy)",
           "managed_loads": "Odbiorniki włączane w taniej strefie",
-          "meter_on_winter_time": "Licznik przez cały rok pracuje w czasie zimowym"
+          "meter_on_winter_time": "Licznik przez cały rok pracuje w czasie zimowym",
+          "load_energy_entity": "Licznik zużycia domu (energia narastająco)"
         }
       }
     },
@@ -95,6 +98,12 @@
       },
       "battery_soc": {
         "name": "Poziom naładowania magazynu"
+      },
+      "expensive_load": {
+        "name": "Prognoza zużycia w drogich godzinach"
+      },
+      "rce_price": {
+        "name": "Cena RCE"
       }
     },
     "binary_sensor": {
@@ -128,6 +137,12 @@
       },
       "sell_min_price": {
         "name": "Minimalna cena sprzedaży RCE"
+      },
+      "load_margin_pct": {
+        "name": "Zapas prognozy zużycia"
+      },
+      "sell_power_kw": {
+        "name": "Moc sprzedaży z magazynu"
       }
     }
   }

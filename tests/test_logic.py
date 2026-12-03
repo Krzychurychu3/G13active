@@ -201,3 +201,147 @@ def test_selling_only_surplus_and_only_at_high_price():
     # wyłączone -> bez sprzedaży
     off = plan(at(7, 3, 19), soc=100, forecast_kwh=40.0, rce_price=1.2)
     assert not off.selling
+
+
+# ---------------------------------------------------------------- historia
+from custom_components.enea_g13active.history import LoadModel  # noqa: E402
+from custom_components.enea_g13active.prices import (  # noqa: E402
+    best_sell_slots,
+    parse_pse,
+    price_at,
+)
+
+
+def _history(start_day, days, value_for):
+    hourly = {}
+    cursor = datetime(start_day.year, start_day.month, start_day.day, tzinfo=TZ)
+    for _ in range(days * 24):
+        hourly[cursor] = value_for(cursor)
+        cursor += timedelta(hours=1)
+    return hourly
+
+
+def test_load_model_profile_and_weekend_split():
+    today = date(2026, 12, 3)
+
+    def value(moment):
+        weekend = moment.weekday() >= 5
+        if 17 <= moment.hour < 21:
+            return 2.0 if weekend else 1.0
+        return 0.5
+
+    model = LoadModel(_history(date(2026, 11, 1), 32, value), today)
+    assert model.ready
+    assert model.hour_kwh(at(12, 3, 18)) == pytest.approx(1.0)  # czwartek
+    assert model.hour_kwh(at(12, 5, 18)) == pytest.approx(2.0)  # sobota
+    assert model.hour_kwh(at(12, 3, 3)) == pytest.approx(0.5)
+    # 17:30–19:00 w czwartek = 1,5 h × 1 kWh, z 10 % zapasu
+    assert model.predict(at(12, 3, 17, 30), at(12, 3, 19), 10) == pytest.approx(1.65)
+    assert model.seasonal_factor(today) == 1.0  # brak danych sprzed roku
+
+
+def test_load_model_seasonal_factor_from_last_year():
+    today = date(2026, 12, 3)
+
+    def value(moment):
+        day = moment.date()
+        if day >= date(2026, 11, 1):
+            return 0.5  # ostatnie tygodnie: 12 kWh na dobę
+        # rok temu: po 25 listopada zużycie rosło o 30 %
+        return 0.65 if day >= date(2025, 11, 25) else 0.5
+
+    hourly = _history(date(2025, 10, 20), 70, value)
+    hourly.update(_history(date(2026, 11, 1), 32, value))
+    model = LoadModel(hourly, today)
+    factor = model.seasonal_factor(today)
+    # okno odniesienia (4 tygodnie) częściowo obejmuje już wyższe zużycie
+    assert 1.1 < factor < 1.3
+    assert model.hour_kwh(at(12, 3, 10)) == pytest.approx(0.5 * factor)
+
+
+def test_load_model_not_ready_with_little_data():
+    model = LoadModel(_history(date(2026, 12, 1), 2, lambda m: 0.5), date(2026, 12, 3))
+    assert not model.ready
+    assert model.predict(at(12, 3, 10), at(12, 3, 11)) is None
+
+
+def test_history_shifts_charge_target():
+    def evening_heavy(start, end):
+        # 10 kWh między 13 a 20, poza tym nic
+        hours = 0.0
+        cursor = start
+        while cursor < end:
+            step = min(cursor.replace(minute=0, second=0) + timedelta(hours=1), end)
+            if 13 <= cursor.hour < 20:
+                hours += (step - cursor).total_seconds() / 3600
+            cursor = step
+        return hours * 10 / 7
+
+    flat = plan(at(12, 3, 23, 30), soc=20, forecast_kwh=0.0, daily_load_kwh=5)
+    heavy = plan(
+        at(12, 3, 23, 30), soc=20, forecast_kwh=0.0, daily_load_kwh=5, load_between=evening_heavy
+    )
+    assert heavy.load_from_history and not flat.load_from_history
+    assert heavy.floor_soc > flat.floor_soc
+    assert heavy.expensive_load_kwh == pytest.approx(10.0)
+    assert heavy.floor_soc == 75  # 15 % + 10 kWh / 17,6 kWh = 71,8 % -> 75 %
+
+
+# -------------------------------------------------------------------- ceny
+def test_parse_pse_uses_slot_start_and_kwh():
+    payload = {
+        "value": [
+            {"dtime_utc": "2026-12-02 23:30:00", "rce_pln": 838.49},
+            {"dtime_utc": "2026-12-02 23:15:00", "rce_pln": 884.05},
+            {"dtime_utc": "zly", "rce_pln": 1},
+        ]
+    }
+    slots = parse_pse(payload)
+    assert len(slots) == 2
+    assert slots[0][0] == datetime(2026, 12, 2, 23, 0, tzinfo=ZoneInfo("UTC"))
+    assert slots[0][1] == pytest.approx(0.88405)
+    assert price_at(slots, datetime(2026, 12, 3, 0, 20, tzinfo=TZ)) == pytest.approx(0.83849)
+    assert price_at(slots, datetime(2026, 12, 3, 5, 0, tzinfo=TZ)) is None
+
+
+def _slots(day_start, prices_by_hour, default=0.3):
+    slots = []
+    for index in range(96):
+        moment = day_start + timedelta(minutes=15 * index)
+        slots.append((moment, prices_by_hour.get(moment.hour, default)))
+    return slots
+
+
+def test_best_sell_slots_picks_most_expensive_quarters():
+    slots = _slots(at(7, 3, 0), {19: 1.0, 20: 1.5, 21: 1.2})
+    # 5 kWh przy 5 kW = 4 kwadranse -> cała godzina 20
+    chosen = best_sell_slots(slots, at(7, 3, 18), at(7, 4, 9), 5.0, 5.0, 0.8)
+    assert [slot.hour for slot in chosen] == [20, 20, 20, 20]
+    # 7,5 kWh -> jeszcze 2 kwadranse z godziny 21
+    chosen = best_sell_slots(slots, at(7, 3, 18), at(7, 4, 9), 7.5, 5.0, 0.8)
+    assert sorted({slot.hour for slot in chosen}) == [20, 21]
+    assert len(chosen) == 6
+    # próg ceny odcina tańsze godziny; minione kwadranse nie wracają
+    assert best_sell_slots(slots, at(7, 3, 18), at(7, 4, 9), 50.0, 5.0, 1.3) == [
+        at(7, 3, 20, m) for m in (0, 15, 30, 45)
+    ]
+    assert best_sell_slots(slots, at(7, 3, 22), at(7, 4, 9), 5.0, 5.0, 0.8) == []
+    assert best_sell_slots(slots, at(7, 3, 18), at(7, 4, 9), 0.0, 5.0, 0.8) == []
+
+
+def test_planner_waits_for_price_peak():
+    slots = _slots(at(7, 3, 0), {19: 1.0, 20: 1.5})
+    common = dict(
+        forecast_kwh=40.0, sell_enabled=True, sell_min_price=0.8, price_slots=slots, sell_power_kw=20.0
+    )
+    # przy 20 kW cała nadwyżka mieści się w godzinie 20 – o 19 jeszcze czekamy
+    early = plan(at(7, 3, 19, 10), soc=100, **common)
+    assert not early.selling
+    assert early.sell_slots and all(slot.hour == 20 for slot in early.sell_slots)
+    assert "czeka na sprzedaż o 20:00" in early.reason
+    peak = plan(at(7, 3, 20, 10), soc=100, **common)
+    assert peak.selling and peak.mode == Mode.SELL
+    assert peak.rce_price == pytest.approx(1.5)
+    # mała moc -> potrzeba więcej kwadransów, więc sprzedaż także o 19
+    slow = plan(at(7, 3, 19, 10), soc=100, **dict(common, sell_power_kw=2.0))
+    assert slow.selling

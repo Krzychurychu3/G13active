@@ -5,9 +5,12 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 import logging
 
+import aiohttp
+
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET
+from homeassistant.const import SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET, UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.sun import get_astral_event_date
@@ -20,6 +23,7 @@ from .const import (
     CONF_FORECAST_TOMORROW,
     CONF_INVERTER_PREFIX,
     CONF_INVERTER_TYPE,
+    CONF_LOAD_ENERGY,
     CONF_LOADS,
     CONF_METER_WINTER_TIME,
     CONF_RCE_ENTITY,
@@ -28,19 +32,25 @@ from .const import (
     DEFAULT_PREFIX,
     DEFAULT_SETTINGS,
     DOMAIN,
+    HISTORY_DAYS,
     INVERTER_DEYE,
+    PRICE_REFRESH_MINUTES,
     SET_DAILY_LOAD,
     SET_ENABLED,
     SET_FORECAST_FACTOR,
+    SET_LOAD_MARGIN,
     SET_MIN_SOC,
     SET_SELL,
+    SET_SELL_POWER,
     SET_SELL_PRICE,
     SET_USE_NEUTRAL,
     STORAGE_VERSION,
     UPDATE_MINUTES,
 )
+from .history import LoadModel
 from .inverter import DeyeSolarmanController
 from .planner import Plan, PlanInput, make_plan
+from .prices import PSE_URL, PriceSlots, parse_pse
 from .zones import Zone
 
 _LOGGER = logging.getLogger(__name__)
@@ -73,6 +83,10 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
         self._latched: dict[str, float] = {}
         self._last_zone: Zone | None = None
         self._unsub_hour = None
+        self.load_model: LoadModel | None = None
+        self._history_day: date | None = None
+        self.prices: PriceSlots = []
+        self._prices_fetched: datetime | None = None
 
     # ------------------------------------------------------------------ start
     async def async_start(self) -> None:
@@ -87,7 +101,7 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
             self.hass.async_create_task(self.async_request_refresh())
 
         self._unsub_hour = async_track_time_change(
-            self.hass, _on_hour, minute=0, second=5
+            self.hass, _on_hour, minute=[0, 15, 30, 45], second=5
         )
 
     @callback
@@ -174,10 +188,111 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
         if changed:
             self._save()
 
+    # ------------------------------------------------------- historia zużycia
+    async def _async_refresh_history(self) -> str | None:
+        """Raz na dobę wczytaj godzinowe zużycie z ostatnich miesięcy."""
+        entity_id = self.conf.get(CONF_LOAD_ENERGY)
+        if not entity_id:
+            self.load_model = None
+            return None
+        today = dt_util.now().date()
+        if self._history_day == today:
+            return None
+        if "recorder" not in self.hass.config.components:
+            return "Rejestrator (recorder) jest wyłączony – brak historii zużycia."
+        # import dopiero tutaj: integracja działa także bez rejestratora
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import (
+            statistics_during_period,
+        )
+
+        end = dt_util.start_of_local_day()
+        start = end - timedelta(days=HISTORY_DAYS)
+        try:
+            rows = await get_instance(self.hass).async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                dt_util.as_utc(start),
+                dt_util.as_utc(end),
+                {entity_id},
+                "hour",
+                {"energy": UnitOfEnergy.KILO_WATT_HOUR},
+                {"change"},
+            )
+        except Exception as err:  # noqa: BLE001 - historia nie może zatrzymać sterowania
+            return f"Nie udało się wczytać historii zużycia: {err}"
+        hourly: dict[datetime, float] = {}
+        for row in rows.get(entity_id, []):
+            change = row.get("change")
+            if change is None:
+                continue
+            hourly[dt_util.as_local(dt_util.utc_from_timestamp(row["start"]))] = float(
+                change
+            )
+        self.load_model = LoadModel(hourly, today)
+        self._history_day = today
+        if not self.load_model.ready:
+            return (
+                "Za mało historii zużycia (potrzeba kilku dni danych godzinowych) – "
+                "używam stałego zużycia dobowego."
+            )
+        return None
+
+    def _load_between(self, start: datetime, end: datetime) -> float | None:
+        if self.load_model is None or not self.load_model.ready:
+            return None
+        return self.load_model.predict(
+            start, end, float(self.settings[SET_LOAD_MARGIN])
+        )
+
+    # ---------------------------------------------------------------- ceny RCE
+    async def _async_fetch_day(self, day: date) -> PriceSlots:
+        """Pobierz ceny RCE z PSE dla jednej doby handlowej."""
+        session = async_get_clientsession(self.hass)
+        params = {
+            "$filter": f"business_date eq '{day.isoformat()}'",
+            "$first": "200",
+        }
+        async with session.get(
+            PSE_URL, params=params, timeout=aiohttp.ClientTimeout(total=20)
+        ) as response:
+            response.raise_for_status()
+            return parse_pse(await response.json(content_type=None))
+
+    async def _async_refresh_prices(self) -> str | None:
+        now = dt_util.now()
+        today = now.date()
+        tomorrow = today + timedelta(days=1)
+        has_tomorrow = any(
+            dt_util.as_local(start).date() == tomorrow for start, _ in self.prices
+        )
+        age = (
+            None
+            if self._prices_fetched is None
+            else (now - self._prices_fetched).total_seconds() / 60
+        )
+        due = age is None or age >= PRICE_REFRESH_MINUTES
+        # ceny na jutro pojawiają się po południu – wtedy sprawdzaj częściej
+        if not due and not has_tomorrow and now.hour >= 13 and age >= 15:
+            due = True
+        if not due:
+            return None
+        self._prices_fetched = now
+        try:
+            slots = await self._async_fetch_day(today)
+            slots += await self._async_fetch_day(tomorrow)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            return f"Nie udało się pobrać cen RCE z PSE: {err}"
+        if slots:
+            self.prices = sorted(slots, key=lambda item: item[0])
+        return None
+
     # ------------------------------------------------------------ aktualizacja
     async def _async_update_data(self) -> Plan:
         self._latch_forecast()
         settings = self.settings
+        history_note = await self._async_refresh_history()
+        price_note = await self._async_refresh_prices()
         plan = make_plan(
             PlanInput(
                 now=dt_util.now(),
@@ -193,6 +308,9 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
                 rce_price=self._rce_price(),
                 sell_min_price=float(settings[SET_SELL_PRICE]),
                 meter_on_winter_time=bool(self.conf.get(CONF_METER_WINTER_TIME, False)),
+                load_between=self._load_between,
+                price_slots=self.prices or None,
+                sell_power_kw=float(settings[SET_SELL_POWER]),
             )
         )
 
@@ -201,6 +319,12 @@ class G13Coordinator(DataUpdateCoordinator[Plan]):
             problems.append("Brak prognozy PV – przyjmuję produkcję 0 kWh.")
         if self._number(self.conf.get(CONF_SOC_ENTITY)) is None:
             problems.append("Brak odczytu poziomu naładowania magazynu.")
+        if history_note:
+            problems.append(history_note)
+        if price_note and settings[SET_SELL]:
+            problems.append(price_note)
+        if settings[SET_SELL] and plan.rce_price is None:
+            problems.append("Brak ceny RCE – sprzedaż z magazynu wstrzymana.")
 
         if settings[SET_ENABLED]:
             if self.controller is not None:

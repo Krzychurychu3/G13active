@@ -21,6 +21,7 @@ from .const import (
     CONF_FORECAST_TOMORROW,
     CONF_INVERTER_PREFIX,
     CONF_INVERTER_TYPE,
+    CONF_LOAD_ENERGY,
     CONF_LOADS,
     CONF_METER_WINTER_TIME,
     CONF_RCE_ENTITY,
@@ -33,7 +34,13 @@ from .const import (
 )
 from .inverter import missing_deye_entities
 
-_OPTIONAL_KEYS = (CONF_FORECAST_TODAY, CONF_RCE_ENTITY, CONF_LOADS, CONF_INVERTER_PREFIX)
+_OPTIONAL_KEYS = (
+    CONF_FORECAST_TODAY,
+    CONF_LOAD_ENERGY,
+    CONF_RCE_ENTITY,
+    CONF_LOADS,
+    CONF_INVERTER_PREFIX,
+)
 
 
 def _schema() -> vol.Schema:
@@ -52,6 +59,7 @@ def _schema() -> vol.Schema:
                     mode=selector.NumberSelectorMode.BOX,
                 )
             ),
+            vol.Optional(CONF_LOAD_ENERGY): sensor,
             vol.Required(CONF_INVERTER_TYPE, default=INVERTER_DEYE): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=[INVERTER_DEYE, INVERTER_NONE],

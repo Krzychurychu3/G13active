@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from homeassistant.components.number import NumberMode, RestoreNumber
-from homeassistant.const import PERCENTAGE, UnitOfEnergy
+from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -11,7 +11,9 @@ from .const import (
     DEFAULT_SETTINGS,
     SET_DAILY_LOAD,
     SET_FORECAST_FACTOR,
+    SET_LOAD_MARGIN,
     SET_MIN_SOC,
+    SET_SELL_POWER,
     SET_SELL_PRICE,
 )
 from .coordinator import G13Coordinator
@@ -23,6 +25,8 @@ NUMBERS = (
     (SET_FORECAST_FACTOR, 10, 120, 5, PERCENTAGE, "mdi:weather-partly-cloudy"),
     (SET_MIN_SOC, 5, 60, 1, PERCENTAGE, "mdi:battery-low"),
     (SET_SELL_PRICE, 0, 5, 0.05, "zł/kWh", "mdi:cash-plus"),
+    (SET_LOAD_MARGIN, 0, 50, 1, PERCENTAGE, "mdi:shield-plus-outline"),
+    (SET_SELL_POWER, 0.5, 30, 0.5, UnitOfPower.KILO_WATT, "mdi:transmission-tower-export"),
 )
 
 

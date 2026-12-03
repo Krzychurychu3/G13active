@@ -11,18 +11,20 @@
           "battery_capacity_kwh": "Battery capacity",
           "inverter_type": "Inverter control",
           "inverter_prefix": "Inverter entity prefix",
-          "rce_price_entity": "Current RCE price (for selling from the battery)",
+          "rce_price_entity": "RCE price sensor (fallback)",
           "managed_loads": "Loads switched on in the cheap zone",
-          "meter_on_winter_time": "Meter runs on winter time all year"
+          "meter_on_winter_time": "Meter runs on winter time all year",
+          "load_energy_entity": "House consumption meter (cumulative energy)"
         },
         "data_description": {
           "forecast_tomorrow_entity": "Required. E.g. sensor.energy_production_tomorrow from Forecast.Solar (kWh or Wh).",
           "forecast_today_entity": "Recommended. Forecast for the whole current day, not “remaining”.",
           "battery_soc_entity": "E.g. sensor.inverter_battery.",
           "inverter_prefix": "For entities like number.inverter_program_1_soc enter: inverter.",
-          "rce_price_entity": "Optional. Sensor with the RCE price in PLN/MWh or PLN/kWh.",
+          "rce_price_entity": "Optional. RCE prices are fetched from PSE; the sensor is used only if the download fails.",
           "managed_loads": "Optional. Turned on when the recommended-consumption zone starts and off when it ends.",
-          "meter_on_winter_time": "Tick only if your meter's zones are shifted by one hour in summer."
+          "meter_on_winter_time": "Tick only if your meter's zones are shifted by one hour in summer.",
+          "load_energy_entity": "Recommended. E.g. sensor.inverter_total_load_consumption. Its history (up to 12 months) drives the consumption forecast for expensive hours."
         }
       }
     },
@@ -44,9 +46,10 @@
           "battery_capacity_kwh": "Battery capacity",
           "inverter_type": "Inverter control",
           "inverter_prefix": "Inverter entity prefix",
-          "rce_price_entity": "Current RCE price (for selling from the battery)",
+          "rce_price_entity": "RCE price sensor (fallback)",
           "managed_loads": "Loads switched on in the cheap zone",
-          "meter_on_winter_time": "Meter runs on winter time all year"
+          "meter_on_winter_time": "Meter runs on winter time all year",
+          "load_energy_entity": "House consumption meter (cumulative energy)"
         }
       }
     },
@@ -95,6 +98,12 @@
       },
       "battery_soc": {
         "name": "Battery level"
+      },
+      "expensive_load": {
+        "name": "Consumption forecast for expensive hours"
+      },
+      "rce_price": {
+        "name": "RCE price"
       }
     },
     "binary_sensor": {
@@ -128,6 +137,12 @@
       },
       "sell_min_price": {
         "name": "Minimum RCE selling price"
+      },
+      "load_margin_pct": {
+        "name": "Consumption forecast margin"
+      },
+      "sell_power_kw": {
+        "name": "Battery selling power"
       }
     }
   }

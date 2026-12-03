@@ -1,4 +1,4 @@
-# Enea G13active – zarządca energii (integracja Home Assistant) v1.0.1
+# Enea G13active – zarządca energii (integracja Home Assistant) v1.1.0
 
 Integracja steruje magazynem energii i odbiornikami pod trzystrefową taryfę
 **G13active** Enei Operator, na podstawie prognozy produkcji PV.
@@ -25,9 +25,11 @@ Integracja steruje magazynem energii i odbiornikami pod trzystrefową taryfę
    - **Prognoza PV na dziś** – zalecana; prognoza na całą dobę, nie „pozostało”.
    - **Poziom naładowania magazynu** – np. `sensor.inverter_battery`.
    - **Pojemność magazynu** w kWh.
+   - **Licznik zużycia domu** – zalecany; narastający licznik energii, np.
+     `sensor.inverter_total_load_consumption`. Z jego historii liczona jest prognoza zużycia.
    - **Sterowanie falownikiem** – Deye/Sunsynk przez Solarman albo „bez sterowania”.
    - **Przedrostek encji falownika** – dla `number.inverter_program_1_soc` wpisz `inverter`.
-   - **Cena RCE** – opcjonalnie, potrzebna tylko do sprzedaży z magazynu.
+   - **Czujnik ceny RCE** – opcjonalnie, zapasowy; ceny integracja pobiera sama z PSE.
    - **Odbiorniki** – opcjonalnie, przełączniki włączane w taniej strefie.
 3. Po instalacji integracja działa w trybie podglądu. Sterowanie falownikiem
    włącza przełącznik **Sterowanie automatyczne**.
@@ -69,6 +71,21 @@ od końca taniej strefy do początku następnej. Zimą tania strefa wypada w noc
 (ładowanie z sieci przy słabej prognozie), od marca do października – w środku
 dnia, gdy pracuje PV.
 
+### Prognoza zużycia z historii
+
+Jeśli wskażesz licznik zużycia domu, integracja raz na dobę czyta z rejestratora
+Home Assistant jego godzinowe statystyki z ostatnich 400 dni i buduje prognozę:
+
+- **profil godzinowy** z ostatnich 28 dni, osobno dla dni roboczych i weekendów;
+- **poprawka sezonowa** z danych sprzed roku: o ile w tym samym tygodniu rok temu
+  zużycie było wyższe lub niższe niż w czterech tygodniach przed nim (od 0,75 do 1,5);
+- **zapas** ustawiany liczbą „Zapas prognozy zużycia” (domyślnie 10%).
+
+Z tej prognozy liczone jest zużycie w drogich godzinach i poziom, do którego
+trzeba naładować magazyn. Dopóki historii jest za mało (mniej niż kilka dni)
+albo licznik nie jest wskazany, używane jest stałe „Zużycie dobowe domu”.
+Bez danych sprzed roku poprawka sezonowa wynosi 1.
+
 ### Falownik Deye / Sunsynk (Solarman)
 
 Integracja wpisuje ten sam docelowy SOC i tryb ładowania do wszystkich sześciu
@@ -85,11 +102,16 @@ niezależnie od stref G13active. Ceny są najniższe w słoneczne południe
 (bywają ujemne – wtedy rozliczane jako 0), a najwyższe wieczorem.
 
 - Nadwyżka z PV trafia do sieci dopiero po naładowaniu magazynu (tak jak dotąd).
-- Przełącznik **Sprzedaż z magazynu** (domyślnie wyłączony): gdy cena RCE
-  przekroczy ustawiony próg, falownik przechodzi w tryb „Selling First” i oddaje
-  do sieci tylko tę energię, która nie będzie potrzebna do następnej taniej
-  strefy. Po spadku ceny wraca poprzedni tryb pracy.
+- Integracja sama pobiera z PSE ceny RCE na dziś i jutro (kwadranse; ceny na
+  jutro pojawiają się wczesnym popołudniem).
+- Przełącznik **Sprzedaż z magazynu** (domyślnie wyłączony): integracja liczy
+  nadwyżkę, czyli energię, która nie będzie potrzebna do następnej taniej strefy,
+  i wybiera najdroższe kwadranse przed tą strefą – tyle, ile trzeba, żeby przy
+  ustawionej „Mocy sprzedaży z magazynu” oddać całą nadwyżkę. Tylko w nich
+  falownik przechodzi w tryb „Selling First”; potem wraca poprzedni tryb pracy.
+- Kwadranse z ceną poniżej „Minimalnej ceny sprzedaży RCE” są pomijane.
 - W strefie zalecanego poboru magazyn nigdy nie sprzedaje.
+- Integracja nie ładuje magazynu z sieci po to, żeby go potem sprzedać.
 
 Sprzedaż godzinowa ma sens tylko przy rozliczeniu po godzinowej cenie RCE.
 Przy rozliczeniu po średniej miesięcznej (RCEm) pora oddania energii nie ma
@@ -97,17 +119,19 @@ znaczenia.
 
 ## Encje
 
-- **Czujniki:** poziom naładowania magazynu, strefa (z planem dnia w atrybutach), tryb magazynu (z opisem
+- **Czujniki:** poziom naładowania magazynu, prognoza zużycia w drogich godzinach,
+  cena RCE (z planowanymi kwadransami sprzedaży w atrybutach), strefa (z planem dnia w atrybutach), tryb magazynu (z opisem
   decyzji i uwagami), docelowy SOC, energia potrzebna do taniej strefy,
   następna zmiana strefy, początek taniej strefy.
 - **Czujniki binarne:** tani prąd, drogi prąd – do własnych automatyzacji.
 - **Przełączniki:** sterowanie automatyczne, sprzedaż z magazynu, magazyn
   w pozostałych godzinach.
 - **Liczby:** zużycie dobowe domu (domyślnie 15 kWh), korekta prognozy PV
-  (80%), minimalny SOC (15%), minimalna cena sprzedaży RCE (0,80 zł/kWh).
+  (80%), minimalny SOC (15%), minimalna cena sprzedaży RCE (0,80 zł/kWh),
+  zapas prognozy zużycia (10%), moc sprzedaży z magazynu (5 kW).
 
 ## Stan sprawdzenia
 
-Logika stref i planera oraz cała integracja przeszły 33 testy automatyczne
+Logika stref i planera oraz cała integracja przeszły 42 testy automatyczne
 w Home Assistant 2026.2.3 z udawanym falownikiem. Integracja nie była
 uruchamiana na prawdziwym falowniku Deye.

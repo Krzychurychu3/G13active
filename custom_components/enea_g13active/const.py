@@ -11,6 +11,7 @@ CONF_SOC_ENTITY = "battery_soc_entity"
 CONF_CAPACITY = "battery_capacity_kwh"
 CONF_RCE_ENTITY = "rce_price_entity"
 CONF_LOADS = "managed_loads"
+CONF_LOAD_ENERGY = "load_energy_entity"
 CONF_INVERTER_TYPE = "inverter_type"
 CONF_INVERTER_PREFIX = "inverter_prefix"
 CONF_METER_WINTER_TIME = "meter_on_winter_time"
@@ -29,6 +30,8 @@ SET_DAILY_LOAD = "daily_load_kwh"
 SET_FORECAST_FACTOR = "forecast_factor_pct"
 SET_MIN_SOC = "min_soc"
 SET_SELL_PRICE = "sell_min_price"
+SET_LOAD_MARGIN = "load_margin_pct"
+SET_SELL_POWER = "sell_power_kw"
 
 DEFAULT_SETTINGS: dict[str, float | bool] = {
     SET_ENABLED: False,
@@ -38,6 +41,8 @@ DEFAULT_SETTINGS: dict[str, float | bool] = {
     SET_FORECAST_FACTOR: 80.0,
     SET_MIN_SOC: 15.0,
     SET_SELL_PRICE: 0.80,
+    SET_LOAD_MARGIN: 10.0,
+    SET_SELL_POWER: 5.0,
 }
 
 # --- falownik Deye / Sunsynk przez Solarman --------------------------------
@@ -45,4 +50,6 @@ DEYE_PROGRAMS = (1, 2, 3, 4, 5, 6)
 DEYE_SELLING_MODE = "Selling First"
 
 UPDATE_MINUTES = 5
+HISTORY_DAYS = 400
+PRICE_REFRESH_MINUTES = 60
 STORAGE_VERSION = 1

@@ -13,6 +13,7 @@ from custom_components.enea_g13active.const import DOMAIN
 
 TZ = ZoneInfo("Europe/Warsaw")
 P = "inverter"
+PRICES: dict = {}
 
 USER_INPUT = {
     "forecast_tomorrow_entity": "sensor.energy_production_tomorrow",
@@ -31,6 +32,16 @@ USER_INPUT = {
 def _enable(enable_custom_integrations, monkeypatch):
     # zamrożony zegar w testach zatrzymałby przerwy między zapisami
     monkeypatch.setattr("custom_components.enea_g13active.inverter._WRITE_PAUSE", 0)
+
+    # testy nie łączą się z PSE; ceny podaje słownik PRICES
+    async def fake_fetch(self, day):
+        return list(PRICES.get(day, []))
+
+    PRICES.clear()
+    monkeypatch.setattr(
+        "custom_components.enea_g13active.coordinator.G13Coordinator._async_fetch_day",
+        fake_fetch,
+    )
     yield
 
 
@@ -102,6 +113,8 @@ async def inverter(hass: HomeAssistant):
 KEYS = {
     "_strefa": "zone",
     "_poziom": "battery_soc",
+    "_cena_rce": "rce_price",
+    "_zuzycie_drogie": "expensive_load",
     "_tryb_magazynu": "mode",
     "_docelowy_soc": "target_soc",
     "_tani_prad": "cheap",
@@ -305,3 +318,51 @@ async def test_battery_level_sensor_follows_source(hass, inverter, freezer):
     hass.states.async_set("sensor.inverter_battery", "unavailable")
     await hass.async_block_till_done()
     assert _state(hass, "_poziom").state == "unknown"
+
+
+def _day_prices(day, peak_hours, peak=1.5, base=0.3):
+    """Ceny kwadransowe: wysoka cena w podanych godzinach lokalnych."""
+    from datetime import UTC, timedelta
+
+    slots = []
+    start = datetime(day.year, day.month, day.day, tzinfo=TZ)
+    for index in range(96):
+        moment = start + timedelta(minutes=15 * index)
+        slots.append((moment.astimezone(UTC), peak if moment.hour in peak_hours else base))
+    return slots
+
+
+async def test_sells_only_in_best_price_quarters(hass, inverter, freezer):
+    from datetime import date
+
+    freezer.move_to(datetime(2026, 7, 3, 19, 5, tzinfo=TZ))
+    PRICES[date(2026, 7, 3)] = _day_prices(date(2026, 7, 3), peak_hours={20})
+    hass.states.async_set("sensor.inverter_battery", "100", {"unit_of_measurement": "%"})
+    hass.states.async_set("sensor.energy_production_tomorrow", "40", {"unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.energy_production_today", "40", {"unit_of_measurement": "kWh"})
+    data = dict(USER_INPUT)
+    data.pop("rce_price_entity")
+    entry = await _setup(hass, data)
+    coordinator = entry.runtime_data
+    await _switch(hass, _state(hass, "_sterowanie_automatyczne").entity_id, "turn_on")
+    await _switch(hass, _state(hass, "_sprzedaz_z_magazynu").entity_id, "turn_on")
+
+    # 19:05 – cena 0,30 zł, poniżej progu: czekamy na 20:00
+    assert float(_state(hass, "_cena_rce").state) == pytest.approx(0.3)
+    assert _state(hass, "_tryb_magazynu").state == "zasilanie_domu"
+    assert hass.states.get(f"select.{P}_work_mode").state == "Zero Export To Load"
+    planned = _state(hass, "_tryb_magazynu").attributes["planowana_sprzedaz"]
+    assert planned and all(slot.startswith("20:") for slot in planned)
+
+    # 20:05 – najdroższa godzina: sprzedaż
+    freezer.move_to(datetime(2026, 7, 3, 20, 5, tzinfo=TZ))
+    await coordinator.async_refresh()
+    assert float(_state(hass, "_cena_rce").state) == pytest.approx(1.5)
+    assert _state(hass, "_tryb_magazynu").state == "sprzedaz"
+    assert hass.states.get(f"select.{P}_work_mode").state == "Selling First"
+
+    # 21:05 – po szczycie cen: koniec sprzedaży
+    freezer.move_to(datetime(2026, 7, 3, 21, 5, tzinfo=TZ))
+    await coordinator.async_refresh()
+    assert _state(hass, "_tryb_magazynu").state == "zasilanie_domu"
+    assert hass.states.get(f"select.{P}_work_mode").state == "Zero Export To Load"
